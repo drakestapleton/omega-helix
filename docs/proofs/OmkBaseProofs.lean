@@ -218,6 +218,92 @@ theorem neg_ctrl_uninverted_vmask_prefers_weaker_verifier :
     buggyPackMin 19 1 0 < buggyPackMin 19 7 0 ∧ latticePackMin 19 7 0 < latticePackMin 19 1 0 := by
   decide
 
+-- ============================================================================
+-- 6. Holographic 10,240-Bit VSA Blackboard & CAS Bridge (holo_blackboard.om)
+--    160 x u64 = 1,280 B cell; bundle cap <= 5; margin <= 3200; gap >= 400;
+--    exact .omk DAG hash match required before ATOMG.E.MIN.U64 admission.
+-- ============================================================================
+
+def HOLO_DIM : Nat := 10240
+def HOLO_MAX_BUNDLE : Nat := 5
+def VSA_MARGIN_MAX : Nat := 3200
+def VSA_MIN_GAP : Nat := 400
+
+abbrev HoloHv := Fin HOLO_DIM → Bool
+
+def holoBind (a b : HoloHv) : HoloHv :=
+  fun i => xor (a i) (b i)
+
+theorem holo_bind_self_inverse (role motif : HoloHv) :
+    holoBind (holoBind role motif) role = motif := by
+  funext i
+  simp only [holoBind]
+  cases role i <;> cases motif i <;> rfl
+
+theorem holo_bind_left_inverse (role motif : HoloHv) :
+    holoBind role (holoBind role motif) = motif := by
+  funext i
+  simp only [holoBind]
+  cases role i <;> cases motif i <;> rfl
+
+def holoCasOffer (cur bundleCnt bestDist secDist gotHash expHash cost vmask : Nat) : Nat :=
+  if bundleCnt == 0 || bundleCnt > HOLO_MAX_BUNDLE then cur
+  else if bestDist > VSA_MARGIN_MAX || secDist < bestDist + VSA_MIN_GAP then cur
+  else if gotHash != expHash then cur
+  else atomgMinOffer cur cost vmask gotHash
+
+theorem holo_cas_rejects_over_cap (cur bundleCnt bestDist secDist gotHash expHash cost vmask : Nat)
+    (hcap : bundleCnt > HOLO_MAX_BUNDLE) :
+    holoCasOffer cur bundleCnt bestDist secDist gotHash expHash cost vmask = cur := by
+  unfold holoCasOffer HOLO_MAX_BUNDLE at *
+  have h1 : (bundleCnt == 0 || decide (bundleCnt > 5)) = true := by
+    simp [hcap]
+  simp [h1]
+
+theorem holo_cas_rejects_low_margin (cur bundleCnt bestDist secDist gotHash expHash cost vmask : Nat)
+    (hbad : bestDist > VSA_MARGIN_MAX) :
+    holoCasOffer cur bundleCnt bestDist secDist gotHash expHash cost vmask = cur := by
+  unfold holoCasOffer VSA_MARGIN_MAX at *
+  have h2 : (decide (bestDist > 3200) || decide (secDist < bestDist + VSA_MIN_GAP)) = true := by
+    simp [hbad]
+  by_cases h1 : (bundleCnt == 0 || decide (bundleCnt > HOLO_MAX_BUNDLE)) = true
+  · simp [h1]
+  · simp [h1, h2]
+
+theorem holo_cas_rejects_forged_hash (cur bundleCnt bestDist secDist gotHash expHash cost vmask : Nat)
+    (hne : gotHash ≠ expHash) :
+    holoCasOffer cur bundleCnt bestDist secDist gotHash expHash cost vmask = cur := by
+  unfold holoCasOffer
+  have hne_b : (gotHash != expHash) = true := by
+    simp [bne_iff_ne, hne]
+  by_cases h1 : (bundleCnt == 0 || bundleCnt > HOLO_MAX_BUNDLE) = true
+  · simp [h1]
+  · by_cases h2 : (bestDist > VSA_MARGIN_MAX || secDist < bestDist + VSA_MIN_GAP) = true
+    · simp [h1, h2]
+    · simp [h1, h2, hne_b]
+
+theorem holo_cas_monotone_cost (cur bundleCnt bestDist secDist gotHash expHash cost vmask : Nat)
+    (hcur : cur < U64_LIMIT) :
+    latticeWordCost (holoCasOffer cur bundleCnt bestDist secDist gotHash expHash cost vmask) ≤
+      latticeWordCost cur := by
+  unfold holoCasOffer
+  split
+  · exact Nat.le_refl _
+  · split
+    · exact Nat.le_refl _
+    · split
+      · exact Nat.le_refl _
+      · exact atomg_min_monotone_cost cur cost vmask gotHash hcur
+
+-- Broken-model negative control: removing bundle-cap & margin guards lets an over-bundled noisy cell (k=9, dist=4900) overwrite cost=19
+def buggyHoloCasOffer (cur cost vmask gotHash : Nat) : Nat :=
+  atomgMinOffer cur cost vmask gotHash
+
+theorem neg_ctrl_uncapped_holo_admits_noise :
+    latticeWordCost (buggyHoloCasOffer (latticePackMin 19 7 42) 5 7 42) = 5 ∧
+    latticeWordCost (holoCasOffer (latticePackMin 19 7 42) 9 4900 5000 42 42 5 7) = 19 := by
+  decide
+
 #print axioms raddr_verb_roundtrip
 #print axioms raddr_sort_roundtrip
 #print axioms raddr_slot_roundtrip
@@ -237,5 +323,12 @@ theorem neg_ctrl_uninverted_vmask_prefers_weaker_verifier :
 #print axioms atomg_min_comm
 #print axioms atomg_min_assoc
 #print axioms neg_ctrl_uninverted_vmask_prefers_weaker_verifier
+#print axioms holo_bind_self_inverse
+#print axioms holo_bind_left_inverse
+#print axioms holo_cas_rejects_over_cap
+#print axioms holo_cas_rejects_low_margin
+#print axioms holo_cas_rejects_forged_hash
+#print axioms holo_cas_monotone_cost
+#print axioms neg_ctrl_uncapped_holo_admits_noise
 
 end OmkBase
