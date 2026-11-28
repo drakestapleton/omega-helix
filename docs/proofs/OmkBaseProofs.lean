@@ -163,6 +163,61 @@ theorem neg_ctrl_gate64_rejects_cross_sort_injection :
     gate64Pass 1 [771] = false := by
   decide
 
+-- ============================================================================
+-- 5. Single-Op ATOMG.E.MIN.U64 In-L2 Monotonic Semilattice (vfio_council.om)
+--    word = (cost:u16 << 48) | ((0xFFFF - vmask:u16) << 32) | whash:u32
+--    Empty cell = 0xFFFFFFFFFFFFFFFF; verified offers have vmask > 0, cost < 65535.
+-- ============================================================================
+
+def U64_LIMIT : Nat := 18446744073709551616
+
+def latticePackMin (cost vmask whash : Nat) : Nat :=
+  (cost % 65536) * 281474976710656 + (65535 - (vmask % 65536)) * 4294967296 + (whash % 4294967296)
+
+def latticeWordCost (w : Nat) : Nat :=
+  (w / 281474976710656) % 65536
+
+def atomgMinU64 (cur offer : Nat) : Nat :=
+  min cur offer
+
+def atomgMinOffer (cur cost vmask whash : Nat) : Nat :=
+  if vmask == 0 || cost >= 65535 then cur
+  else atomgMinU64 cur (latticePackMin cost vmask whash)
+
+theorem latticeWordCost_pack (cost vmask whash : Nat) (hc : cost < 65536) :
+    latticeWordCost (latticePackMin cost vmask whash) = cost := by
+  unfold latticeWordCost latticePackMin
+  omega
+
+theorem atomg_min_never_admits_unverified (cur cost whash : Nat) :
+    atomgMinOffer cur cost 0 whash = cur := by
+  simp [atomgMinOffer]
+
+theorem atomg_min_monotone_cost (cur cost vmask whash : Nat) (hcur : cur < U64_LIMIT) :
+    latticeWordCost (atomgMinOffer cur cost vmask whash) ≤ latticeWordCost cur := by
+  unfold atomgMinOffer atomgMinU64 latticeWordCost latticePackMin U64_LIMIT at *
+  split
+  · omega
+  · omega
+
+theorem atomg_min_comm (a b : Nat) :
+    atomgMinU64 a b = atomgMinU64 b a := by
+  unfold atomgMinU64
+  exact Nat.min_comm a b
+
+theorem atomg_min_assoc (a b c : Nat) :
+    atomgMinU64 (atomgMinU64 a b) c = atomgMinU64 a (atomgMinU64 b c) := by
+  unfold atomgMinU64
+  exact Nat.min_assoc a b c
+
+-- Broken-model negative control: forgetting to invert vmask lets a weaker verifier (1) beat a stronger one (7)
+def buggyPackMin (cost vmask whash : Nat) : Nat :=
+  (cost % 65536) * 281474976710656 + (vmask % 65536) * 4294967296 + (whash % 4294967296)
+
+theorem neg_ctrl_uninverted_vmask_prefers_weaker_verifier :
+    buggyPackMin 19 1 0 < buggyPackMin 19 7 0 ∧ latticePackMin 19 7 0 < latticePackMin 19 1 0 := by
+  decide
+
 #print axioms raddr_verb_roundtrip
 #print axioms raddr_sort_roundtrip
 #print axioms raddr_slot_roundtrip
@@ -176,5 +231,11 @@ theorem neg_ctrl_gate64_rejects_cross_sort_injection :
 #print axioms gate64_accepts_valid_sass_kernel
 #print axioms neg_ctrl_gate64_rejects_unclosed_omma
 #print axioms neg_ctrl_gate64_rejects_cross_sort_injection
+#print axioms latticeWordCost_pack
+#print axioms atomg_min_never_admits_unverified
+#print axioms atomg_min_monotone_cost
+#print axioms atomg_min_comm
+#print axioms atomg_min_assoc
+#print axioms neg_ctrl_uninverted_vmask_prefers_weaker_verifier
 
 end OmkBase
