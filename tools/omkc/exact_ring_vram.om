@@ -1,0 +1,462 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note exact_ring_vram.om -- Pure Seeded-OM-2 Exact Zero-Float Verification & 4 KiB vRAM Paging
+note Wires:
+note   1. omega-observer UOR exact Z/2^64Z ring matmul + Merkle Delta-Matmul (C_old + dA * W^T)
+note   2. omega-verdant AQM exact cyclotomic ring Z[zeta_8]/(sqrt(2))^k (H, T gates, l2-norm = 2^k)
+note   3. omega-verdant vRAM lossless 4 KiB tensor-page codec (VOMV modes 0..4 + round-trip gate)
+
+const PAGE_BYTES    ulong 4096
+const MODE_FILL     uchar 0
+const MODE_SPARSE   uchar 2
+const MODE_LITERAL  uchar 4
+
+note Fail-closed exit codes (strictly distinct per invariant)
+const ERR_UOR_PARITY ulong 80
+const ERR_UOR_NEG    ulong 81
+const ERR_AQM_NORM   ulong 82
+const ERR_VRAM_RT    ulong 83
+const ERR_VRAM_NEG   ulong 84
+
+note UOR 4x8 * 8x4 ring buffers (all exact 64-bit wrapping integer arithmetic, zero float)
+global uor_a0   ulong 32
+global uor_a1   ulong 32
+global uor_w    ulong 32
+global uor_c0   ulong 16
+global uor_c1   ulong 16
+global uor_cd   ulong 16
+
+note AQM 1-qubit cyclotomic state |0>, |1> in Z[zeta_8] / (sqrt(2))^k (4 signed limbs each)
+global cyc_a    long 2
+global cyc_b    long 2
+global cyc_c    long 2
+global cyc_d    long 2
+global cyc_k    ulong 1
+
+note vRAM 4 KiB tensor-page codec buffers
+global raw_page uchar 4096
+global dec_page uchar 4096
+global enc_buf  uchar 4112
+global enc_len  ulong 1
+
+global obuf     uchar 2048
+global olen     ulong 1
+
+text s_hdr   "EXACT_RING_VRAM_SELF_TEST\n"
+text s_uor   "  uor_merkle_delta_matmul PASS entries=16 diff=0 c00="
+text s_aqm   "  aqm_cyclotomic_HTH PASS k="
+text s_norm  " norm="
+text s_targ  " target="
+text s_vram  "  vram_4kib_sparse_strand PASS raw=4096 enc="
+text s_fnv   " fnv64="
+text s_nc1   "  neg_ctrl_uor_drift PASS perturbed_diff=1 rc=81\n"
+text s_nc2   "  neg_ctrl_aqm_norm_drift PASS perturbed_norm="
+text s_nc2b  " rc=82\n"
+text s_nc3   "  neg_ctrl_vram_tamper PASS bad_mode_drop=1 bitflip_drop=1 rc=84\n"
+text s_ok    "EXACT_RING_VRAM: PASS\n"
+text s_fail  "EXACT_RING_VRAM: FAIL rc="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 2048
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+oput 48
+oput 120
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- 1. Exact UOR Ring Matmul & Merkle Delta-Matmul (Z / 2^64 Z) ---
+
+fn uor_init_mats to void
+for i ulong 32
+put uor_a0 i add mul i 17 5
+put uor_a1 i add mul i 17 5
+put uor_w i add mul i 29 11
+end
+note Sparse activation delta on rows 1 and 3 (mimicking Merkle Delta-Matmul step)
+put uor_a1 9 add get uor_a0 9 7
+put uor_a1 27 sub get uor_a0 27 3
+end
+
+fn uor_dot_row a_sel ulong row ulong col ulong to ulong
+acc = ulong 0
+rb = mul row 8
+cb = mul col 8
+for k ulong 8
+va = get uor_a0 add rb k
+if eq a_sel 1
+va = get uor_a1 add rb k
+end
+if eq a_sel 2
+va = sub get uor_a1 add rb k get uor_a0 add rb k
+end
+vw = get uor_w add cb k
+acc = add acc mul va vw
+end
+ret acc
+end
+
+fn uor_run_all to void
+for r ulong 4
+for c ulong 4
+idx = add mul r 4 c
+c0 = uor_dot_row 0 r c
+c1 = uor_dot_row 1 r c
+dc = uor_dot_row 2 r c
+put uor_c0 idx c0
+put uor_c1 idx c1
+put uor_cd idx add c0 dc
+end
+end
+end
+
+fn uor_check_parity to ulong
+diffs = ulong 0
+for i ulong 16
+if ne get uor_c1 i get uor_cd i
+diffs = add diffs 1
+end
+end
+ret diffs
+end
+
+note --- 2. Exact AQM Cyclotomic Ring Z[zeta_8] / (sqrt(2))^k ---
+
+fn aqm_init_zero to void
+put cyc_a 0 1
+put cyc_b 0 0
+put cyc_c 0 0
+put cyc_d 0 0
+put cyc_a 1 0
+put cyc_b 1 0
+put cyc_c 1 0
+put cyc_d 1 0
+put cyc_k 0 0
+end
+
+note Exact Hadamard on 1 qubit: |0'> = (|0>+|1>)/sqrt(2), |1'> = (|0>-|1>)/sqrt(2), k -> k + 1
+fn aqm_apply_h to void
+a0 = get cyc_a 0
+a1 = get cyc_a 1
+put cyc_a 0 add a0 a1
+put cyc_a 1 sub a0 a1
+b0 = get cyc_b 0
+b1 = get cyc_b 1
+put cyc_b 0 add b0 b1
+put cyc_b 1 sub b0 b1
+c0 = get cyc_c 0
+c1 = get cyc_c 1
+put cyc_c 0 add c0 c1
+put cyc_c 1 sub c0 c1
+d0 = get cyc_d 0
+d1 = get cyc_d 1
+put cyc_d 0 add d0 d1
+put cyc_d 1 sub d0 d1
+put cyc_k 0 add get cyc_k 0 1
+end
+
+note Exact T gate on |1>: multiply by zeta_8 => (a, b, c, d) -> (-d, a, b, c)
+fn aqm_apply_t to void
+a1 = get cyc_a 1
+b1 = get cyc_b 1
+c1 = get cyc_c 1
+d1 = get cyc_d 1
+put cyc_a 1 sub long 0 d1
+put cyc_b 1 a1
+put cyc_c 1 b1
+put cyc_d 1 c1
+end
+
+fn aqm_norm_sq to ulong
+tot = long 0
+for s ulong 2
+x = get cyc_a s
+tot = add tot mul x x
+x = get cyc_b s
+tot = add tot mul x x
+x = get cyc_c s
+tot = add tot mul x x
+x = get cyc_d s
+tot = add tot mul x x
+end
+ret ulong tot
+end
+
+note --- 3. Lossless 4 KiB vRAM Tensor-Page Codec (VOMV) ---
+
+fn fnv64_page is_dec bool to ulong
+h = ulong 14695981039346656037
+for i ulong PAGE_BYTES bound 4097
+b = ulong get raw_page i
+if is_dec
+b = ulong get dec_page i
+end
+h = mul xor h b ulong 1099511628211
+end
+ret h
+end
+
+fn vram_init_strand_page to void
+note Simulate a sparse 4 KiB W4 strand page: mostly 0x00 with 48 active W4 crystal bytes
+for i ulong PAGE_BYTES bound 4097
+put raw_page i uchar 0
+end
+for j ulong 48 bound 64
+off = mul j 67
+put raw_page off uchar add and mul j 31 127 1
+end
+end
+
+fn vram_encode_sparse base uchar to ulong
+put enc_buf 0 MODE_SPARSE
+put enc_buf 1 base
+k = ulong 0
+pos = ulong 4
+for i ulong PAGE_BYTES bound 4097
+v = get raw_page i
+if ne v base
+if ge add pos 3 4096
+ret 99999
+end
+put enc_buf pos uchar and i 255
+put enc_buf add pos 1 uchar and shr i 8 255
+put enc_buf add pos 2 v
+pos = add pos 3
+k = add k 1
+end
+end
+put enc_buf 2 uchar and k 255
+put enc_buf 3 uchar and shr k 8 255
+put enc_len 0 pos
+ret pos
+end
+
+fn vram_decode_fill elen ulong to bool
+if ne elen 2
+ret false
+end
+b = get enc_buf 1
+for i ulong PAGE_BYTES bound 4097
+put dec_page i b
+end
+ret true
+end
+
+fn vram_decode_sparse elen ulong to bool
+if lt elen 4
+ret false
+end
+base = get enc_buf 1
+k = or ulong get enc_buf 2 shl ulong get enc_buf 3 8
+if ne elen add 4 mul k 3
+ret false
+end
+for i ulong PAGE_BYTES bound 4097
+put dec_page i base
+end
+for j ulong k bound 2048
+p = add 4 mul j 3
+off = or ulong get enc_buf p shl ulong get enc_buf add p 1 8
+if ge off PAGE_BYTES
+ret false
+end
+put dec_page off get enc_buf add p 2
+end
+ret true
+end
+
+fn vram_decode_literal elen ulong to bool
+if ne elen add PAGE_BYTES 1
+ret false
+end
+for i ulong PAGE_BYTES bound 4097
+put dec_page i get enc_buf add i 1
+end
+ret true
+end
+
+fn vram_decode_check elen ulong to bool
+if eq elen 0
+ret false
+end
+tag = get enc_buf 0
+if eq tag MODE_FILL
+ret vram_decode_fill elen
+end
+if eq tag MODE_SPARSE
+ret vram_decode_sparse elen
+end
+if eq tag MODE_LITERAL
+ret vram_decode_literal elen
+end
+ret false
+end
+
+fn vram_pages_equal to bool
+for i ulong PAGE_BYTES bound 4097
+if ne get raw_page i get dec_page i
+ret false
+end
+end
+ret true
+end
+
+note --- Self-Tests & Fail-Closed Negative Controls ---
+
+fn test_uor to void
+uor_init_mats
+uor_run_all
+if ne uor_check_parity 0
+fail_rc ERR_UOR_PARITY
+end
+ostr s_uor
+odec get uor_c1 0
+ostr s_nl
+end
+
+fn test_aqm to void
+aqm_init_zero
+aqm_apply_h
+aqm_apply_t
+aqm_apply_h
+k = get cyc_k 0
+nrm = aqm_norm_sq
+targ = shl ulong 1 k
+if ne nrm targ
+fail_rc ERR_AQM_NORM
+end
+ostr s_aqm
+odec k
+ostr s_norm
+odec nrm
+ostr s_targ
+odec targ
+ostr s_nl
+end
+
+fn test_vram to void
+vram_init_strand_page
+elen = vram_encode_sparse uchar 0
+if ge elen PAGE_BYTES
+fail_rc ERR_VRAM_RT
+end
+if not vram_decode_check elen
+fail_rc ERR_VRAM_RT
+end
+if not vram_pages_equal
+fail_rc ERR_VRAM_RT
+end
+h0 = fnv64_page false
+h1 = fnv64_page true
+if ne h0 h1
+fail_rc ERR_VRAM_RT
+end
+ostr s_vram
+odec elen
+ostr s_fnv
+ohex64 h0
+ostr s_nl
+end
+
+fn test_neg_ctrls to void
+note NEG 1: Perturb UOR delta result by +1 -> must detect mismatch
+put uor_cd 5 add get uor_cd 5 1
+if eq uor_check_parity 0
+fail_rc ERR_UOR_NEG
+end
+ostr s_nc1
+
+note NEG 2: Perturb AQM cyclotomic limb by +1 -> must break norm == 2^k
+put cyc_a 0 add get cyc_a 0 1
+pnrm = aqm_norm_sq
+targ = shl ulong 1 get cyc_k 0
+if eq pnrm targ
+fail_rc ERR_AQM_NORM
+end
+ostr s_nc2
+odec pnrm
+ostr s_nc2b
+
+note NEG 3: Invalid VOMV mode tag (9) & 1-bit payload tamper must both fail closed
+elen = get enc_len 0
+saved_tag = get enc_buf 0
+put enc_buf 0 uchar 9
+if vram_decode_check elen
+fail_rc ERR_VRAM_NEG
+end
+put enc_buf 0 saved_tag
+put enc_buf 6 xor get enc_buf 6 uchar 1
+if not vram_decode_check elen
+fail_rc ERR_VRAM_NEG
+end
+if vram_pages_equal
+fail_rc ERR_VRAM_NEG
+end
+ostr s_nc3
+end
+
+fn main to int
+ostr s_hdr
+test_uor
+test_aqm
+test_vram
+test_neg_ctrls
+ostr s_ok
+oflush
+ret 0
+end
