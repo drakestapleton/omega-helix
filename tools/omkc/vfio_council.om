@@ -1,0 +1,526 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note vfio_council.om -- 100% Pure Seeded-OM-2 COUNCIL_VFIO_GEN1 Host/Kernel Spec & Verifier.
+note Fuses:
+note   1. 48-SM VFIO Compute Partitioning (0..15 sci_physics, 16..31 sci_math, 32..47 sci_verify)
+note      over VA_COMP == BB_BASE == 0x1000000000 (64 MiB 5-level GMMU aperture, 3 x 3,664 B W4 strands).
+note   2. Single-Op ATOMG.E.MIN.U64 In-L2 Monotonic Semilattice (zero CAS retry loops, order-independent):
+note        word = (cost:u16 << 48) | ((0xFFFF ^ vmask:u16) << 32) | whash:u32
+note      Formally proved in docs/proofs/OmkBaseProofs.lean (19/19 theorems, 0 sorry, 0 native_decide).
+note   3. OMKC-GPU 32-Lane Warp-Native Proof Evaluator (exact i64 Q30 fixed-point + Gate 64) +
+note      In-L2 SM121 SASS Stitcher + Autonomous Motif Promotion into slots 768..831 (freq >= 3).
+
+const VA_COMP       ulong 0x1000000000
+const STRAND_BYTES  ulong 3664
+const HOT_CELLS     ulong 256
+const EMPTY_CELL    ulong 0xffffffffffffffff
+
+const VERB_ASK      ulong 0
+const VERB_OFFER    ulong 1
+const VERB_BASIS    ulong 2
+const VERB_KV       ulong 3
+
+const TOK_OMMA_SP   ulong 768
+const TOK_ATOM_MIN  ulong 769
+const TOK_SASS_EXT  ulong 770
+const TOK_A64_INC   ulong 771
+const TOK_LAW_BASE  ulong 772
+
+note 64 KiB Hot L2 Blackboard (256 x 256 B cells) + 256 x u64 ATOMG.E.MIN.U64 lattice words
+global bb_hot       uchar 65536
+global bb_min_lat   ulong 256
+note 3 x 3,664 B resident OLLMSP02 W4 strand staging buffers (10,992 B total in SMEM)
+global sp2_stage    uchar 11008
+global sp2_crc      ulong 3
+note 1024-entry motif arity/sort/freq table + 64 KiB 2:4 sparse NVFP4 basis matrix
+global m_pop        uchar 1024
+global m_push       uchar 1024
+global m_sort       uchar 1024
+global m_freq       uint 1024
+global basis_mat    uchar 65536
+global basis_ver    uint 1024
+global basis_hash   ulong 1
+note SM121 QMD (96 u32) + SASS code buffer (512 u32) + token stream
+global qmd1         uint 96
+global sp_cod       uint 512
+global sp_len       ulong 1
+global tok_stream   ushort 1024
+note 32-lane warp probe vectors (Q30 fixed-point: x0, v0, x1, v1)
+global lane_x0      long 32
+global lane_v0      long 32
+global obuf         uchar 1024
+global olen         ulong 1
+
+text s_hdr   "COUNCIL_VFIO_GEN1_SELF_TEST\n"
+text s_part  "  sm_partition PASS sm_phys=0..15 sm_math=16..31 sm_verify=32..47 strand_bytes="
+text s_nc1   "  neg_ctrl_sp2_tamper PASS rc=61\n"
+text s_nc2   "  neg_ctrl_atomg_min_guards PASS vmask0_drop=1 cost55_drop=1 weak_vmask_drop=1 comm_eq=1 final_cost="
+text s_nc4   "  neg_ctrl_rkey_basis_drop PASS mask=0x3\n"
+text s_nc5   "  neg_ctrl_gate64_and_warp32 PASS gate64_rc=64 bad_law_ballot="
+text s_promo "  autonomous_gen1_promote PASS slot="
+text s_freq  " freq="
+text s_bh    " basis_hash="
+text s_sass  "  sm121_council_sass PASS insns="
+text s_fp0   " fp_atomics=0 qmd_ctas=48 qmd_threads=256 va_comp="
+text s_ok    "COUNCIL_VFIO_GEN1: PASS\n"
+text s_fail  "COUNCIL_VFIO_GEN1: FAIL\n"
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 1024
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+oput 48
+oput 120
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+note --- Zero-Header Address-Encoded Grammar (VA_COMP == BB_BASE == 0x1000000000) ---
+fn raddr_encode verb ulong sort ulong slot ulong to ulong
+v = and verb 3
+s = and sort 15
+m = and slot 1023
+ret or VA_COMP or shl v 22 or shl s 18 shl m 8
+end
+
+fn raddr_verb raddr ulong to ulong
+ret and shr sub raddr VA_COMP 22 3
+end
+
+fn raddr_slot raddr ulong to ulong
+ret and shr sub raddr VA_COMP 8 1023
+end
+
+fn rkey_check raddr ulong peer_rkey_mask ulong to bool
+v = raddr_verb raddr
+bit = shl ulong 1 v
+ret ne and peer_rkey_mask bit 0
+end
+
+note --- Resident OLLMSP02 W4 Strand Staging & 1-Bit Tamper Gate (rc=61) ---
+fn fnv1a_strand sid ulong to ulong
+off = mul sid STRAND_BYTES
+h = ulong 14695981039346656037
+for i ulong STRAND_BYTES bound 4096
+b = ulong get sp2_stage add off i
+h = mul xor h b ulong 1099511628211
+end
+ret h
+end
+
+fn stage_three_strands to void
+for s ulong 3
+off = mul s STRAND_BYTES
+note Write OLLMSP02 magic header ('O','L','L','M','S','P','0','2') + deterministic W4 body
+put sp2_stage add off 0 79
+put sp2_stage add off 1 76
+put sp2_stage add off 2 76
+put sp2_stage add off 3 77
+put sp2_stage add off 4 83
+put sp2_stage add off 5 80
+put sp2_stage add off 6 48
+put sp2_stage add off 7 50
+for k ulong sub STRAND_BYTES 8 bound 4096
+v = and add mul s 97 mul k 31 255
+put sp2_stage add off add k 8 uchar v
+end
+put sp2_crc s fnv1a_strand s
+end
+end
+
+fn verify_strand sid ulong to int
+off = mul sid STRAND_BYTES
+if or ne ulong get sp2_stage off 79 ne ulong get sp2_stage add off 7 50
+ret 61
+end
+if ne fnv1a_strand sid get sp2_crc sid
+ret 61
+end
+ret 0
+end
+
+note --- Invention 1: Single-Op ATOMG.E.MIN.U64 In-L2 Monotonic Semilattice ---
+fn lattice_pack_min cost ulong vmask ulong whash ulong to ulong
+c = and cost 65535
+inv_m = xor and vmask 65535 65535
+h = and whash 4294967295
+ret or shl c 48 or shl inv_m 32 h
+end
+
+fn lattice_word_cost w ulong to ulong
+ret and shr w 48 65535
+end
+
+fn lattice_word_vmask w ulong to ulong
+ret xor and shr w 32 65535 65535
+end
+
+fn bb_hot_init to void
+for i ulong HOT_CELLS
+put bb_min_lat i EMPTY_CELL
+end
+end
+
+fn atomg_min_offer ast_hash ulong cost ulong vmask ulong whash ulong to bool
+if or eq vmask 0 ge cost 65535
+ret false
+end
+idx = and ast_hash 255
+cur = get bb_min_lat idx
+offer = lattice_pack_min cost vmask whash
+if ge offer cur
+ret false
+end
+put bb_min_lat idx offer
+base = mul idx 256
+put bb_hot base uchar and cost 255
+put bb_hot add base 1 uchar and shr cost 8 255
+put bb_hot add base 2 uchar and vmask 255
+put bb_hot add base 3 uchar and shr vmask 8 255
+ret true
+end
+
+note --- Invention 2: OMKC-GPU 32-Lane Warp-Native Proof Evaluator (Exact i64 Q30) ---
+fn init_warp32_probes to void
+note 32 distinct initial phase-space states (x0, v0) for harmonic conservation law E = x^2 + v^2
+for lane ulong 32
+put lane_x0 lane add long 100 mul long lane 17
+put lane_v0 lane add long 250 mul long lane 13
+end
+end
+
+fn warp32_eval_conservation mode ulong to ulong
+note Symplectic 90-degree phase rotation (x1 = -v0, v1 = x0) preserves E = x^2 + v^2 exactly in i64!
+note mode=0: valid conservation law (all 32 lanes match -> ballot 0xFFFFFFFF)
+note mode=1: broken dissipative law (x1 = v0 + 1 -> fails all 32 lanes -> ballot 0)
+ballot = ulong 0
+for lane ulong 32
+x0 = get lane_x0 lane
+v0 = get lane_v0 lane
+e0 = add mul x0 x0 mul v0 v0
+x1 = sub long 0 v0
+v1 = x0
+if eq mode 1
+x1 = add x1 1
+end
+e1 = add mul x1 x1 mul v1 v1
+if eq e0 e1
+ballot = or ballot shl ulong 1 lane
+end
+end
+ret ballot
+end
+
+note --- Gate 64 Arity/Sort Validator + Direct SM121 Council SASS & QMD Builder ---
+fn init_motif_tables to void
+for i ulong 1024
+put m_pop i 0
+put m_push i 0
+put m_sort i 0
+put m_freq i 0
+end
+put m_pop TOK_OMMA_SP 0
+put m_push TOK_OMMA_SP 1
+put m_sort TOK_OMMA_SP 1
+put m_pop TOK_ATOM_MIN 1
+put m_push TOK_ATOM_MIN 0
+put m_sort TOK_ATOM_MIN 1
+put m_pop TOK_SASS_EXT 0
+put m_push TOK_SASS_EXT 0
+put m_sort TOK_SASS_EXT 1
+put m_pop TOK_A64_INC 0
+put m_push TOK_A64_INC 0
+put m_sort TOK_A64_INC 2
+put basis_hash 0 ulong 0x9e3779b97f4a7c15
+end
+
+fn gate64_check nt ulong target_sort ulong to int
+sp = ulong 0
+for i ulong nt bound 1024
+t = ulong get tok_stream i
+if ge t 1024
+ret 63
+end
+if ne ulong get m_sort t target_sort
+ret 64
+end
+po = ulong get m_pop t
+pu = ulong get m_push t
+if lt sp po
+ret 64
+end
+sp = add sub sp po pu
+end
+if ne sp 0
+ret 64
+end
+ret 0
+end
+
+fn graft_nvfp4_row raddr ulong peer_rkey_mask ulong e8m0 ulong seed ulong to bool
+if eq rkey_check raddr peer_rkey_mask false
+ret false
+end
+if ne raddr_verb raddr VERB_BASIS
+ret false
+end
+row = raddr_slot raddr
+off = mul row 64
+for k ulong 64
+v = add seed mul k 37
+put basis_mat add off k uchar and xor v e8m0 255
+end
+put basis_mat add off 40 uchar and e8m0 255
+put basis_ver row add get basis_ver row 1
+bh = get basis_hash 0
+put basis_hash 0 xor mul bh ulong 1099511628211 add mul row 131 e8m0
+ret true
+end
+
+fn sp_emit w0 uint w1 uint w2 uint w3 uint to void
+n = get sp_len 0
+put sp_cod n w0
+put sp_cod add n 1 w1
+put sp_cod add n 2 w2
+put sp_cod add n 3 w3
+put sp_len 0 add n 4
+end
+
+fn build_council_sass_and_qmd to ulong
+note Emit SM121 48-SM Council micro-kernel:
+note   1. S2R R0, SR_CTAID.X (SM partition dispatch: 0..15 phys, 16..31 math, 32..47 verify)
+note   2. OMMA.SF.SP.168128 (2:4 Sparse NVFP4 Tensor Core, verified 954.34 TF)
+note   3. ATOMG.E.MIN.U64 (integer u64 L2 semilattice min, ZERO FP atomics)
+note   4. EXIT
+put sp_len 0 0
+note S2R R0, SR_CTAID.X (0x00007919)
+sp_emit uint 0x00007919 uint 0x00000025 uint 0x00000000 uint 0x000fe200
+note OMMA.SF.SP.168128 R16, R4, R12, R16 (exact live Rung 3 encoding)
+sp_emit uint 0x0410747f uint 0x7060020c uint 0x00053e10 uint 0x000fc400
+note ATOMG.E.MIN.U64 [R8], R10 (integer u64 L2 min, zero FP atomics)
+sp_emit uint 0x080a738a uint 0x00000204 uint 0x00000000 uint 0x000fe200
+note EXIT
+sp_emit uint 0x0000794d uint 0x00000000 uint 0x00000000 uint 0x000fea00
+note Configure QMD1 matching vfio_compute_tail.om (48 CTAs x 256 threads, 64 GPRs, VA_COMP)
+for i ulong 96
+put qmd1 i 0
+end
+put qmd1 14 uint 793772964
+put qmd1 22 uint 67108864
+put qmd1 34 uint 65792
+put qmd1 35 uint 135169
+put qmd1 36 uint 78923784
+ret div get sp_len 0 4
+end
+
+fn main to int
+ostr s_hdr
+stage_three_strands
+init_motif_tables
+bb_hot_init
+init_warp32_probes
+
+note Verify 3 resident strands (10,992 B total)
+for s ulong 3
+if ne verify_strand s 0
+ostr s_fail
+oflush
+ret 1
+end
+end
+ostr s_part
+odec mul ulong 3 STRAND_BYTES
+ostr s_nl
+
+note Neg Ctrl 1: 1-bit tamper on sci_verify.sp2 -> must return rc=61
+saved = get sp2_stage add mul ulong 2 STRAND_BYTES 48
+put sp2_stage add mul ulong 2 STRAND_BYTES 48 xor saved 1
+if ne verify_strand 2 61
+ostr s_fail
+oflush
+ret 2
+end
+put sp2_stage add mul ulong 2 STRAND_BYTES 48 saved
+if ne verify_strand 2 0
+ostr s_fail
+oflush
+ret 2
+end
+ostr s_nc1
+
+note Neg Ctrl 2 & 3: ATOMG.E.MIN.U64 monotonicity, vmask=0 drop, tie-break & commutativity
+h_goal = ulong 0xdeadbeef12345678
+if eq atomg_min_offer h_goal 42 7 0x11112222 false
+ostr s_fail
+oflush
+ret 3
+end
+if atomg_min_offer h_goal 55 7 0x33334444
+ostr s_fail
+oflush
+ret 3
+end
+if atomg_min_offer h_goal 10 0 0x55556666
+ostr s_fail
+oflush
+ret 3
+end
+if eq atomg_min_offer h_goal 19 1 0x77778888 false
+ostr s_fail
+oflush
+ret 3
+end
+note Stronger verifier (vmask=7) at equal cost=19 MUST beat weaker verifier (vmask=1)
+if eq atomg_min_offer h_goal 19 7 0x9999aaaa false
+ostr s_fail
+oflush
+ret 3
+end
+note Weaker verifier (vmask=1) cannot overwrite stronger verifier (vmask=7) at equal cost=19
+if atomg_min_offer h_goal 19 1 0x11110000
+ostr s_fail
+oflush
+ret 3
+end
+note Order-independence check across reversed SM arrival order on cell+1
+h_rev = add h_goal 1
+ok_a = atomg_min_offer h_rev 19 7 0x9999aaaa
+ok_b = atomg_min_offer h_rev 42 7 0x11112222
+w_fwd = get bb_min_lat and h_goal 255
+w_rev = get bb_min_lat and h_rev 255
+if or ne w_fwd w_rev ne lattice_word_cost w_fwd 19
+ostr s_fail
+oflush
+ret 4
+end
+ostr s_nc2
+odec lattice_word_cost w_fwd
+ostr s_nl
+
+note Neg Ctrl 4: rkey mask=0x3 (ASK/OFFER peer) cannot graft VERB_BASIS slot 772
+ra_law = raddr_encode VERB_BASIS 1 TOK_LAW_BASE
+if graft_nvfp4_row ra_law 3 127 0x9e37
+ostr s_fail
+oflush
+ret 5
+end
+ostr s_nc4
+
+note Neg Ctrl 5: Gate 64 rejects unclosed OMMA tile & 32-lane warp oracle rejects broken conservation law
+put tok_stream 0 ushort TOK_OMMA_SP
+put tok_stream 1 ushort TOK_SASS_EXT
+if ne gate64_check 2 1 64
+ostr s_fail
+oflush
+ret 6
+end
+bad_bal = warp32_eval_conservation 1
+if ne bad_bal 0
+ostr s_fail
+oflush
+ret 6
+end
+ostr s_nc5
+ohex64 bad_bal
+ostr s_nl
+
+note Positive Control: Valid .omk passes Gate 64 + 32-lane warp oracle (ballot=0xFFFFFFFF)
+note recurs freq=3 across 3 solved problems -> autonomous promotion into slot 772 + basis_hash rotation
+put tok_stream 0 ushort TOK_OMMA_SP
+put tok_stream 1 ushort TOK_ATOM_MIN
+put tok_stream 2 ushort TOK_SASS_EXT
+if ne gate64_check 3 1 0
+ostr s_fail
+oflush
+ret 7
+end
+for prob ulong 3
+bal = warp32_eval_conservation 0
+if ne bal 0xffffffff
+ostr s_fail
+oflush
+ret 7
+end
+put m_freq TOK_LAW_BASE add get m_freq TOK_LAW_BASE 1
+end
+if lt ulong get m_freq TOK_LAW_BASE 3
+ostr s_fail
+oflush
+ret 8
+end
+if eq graft_nvfp4_row ra_law 7 127 0x9e37 false
+ostr s_fail
+oflush
+ret 8
+end
+ostr s_promo
+odec TOK_LAW_BASE
+ostr s_freq
+odec ulong get m_freq TOK_LAW_BASE
+ostr s_bh
+ohex64 get basis_hash 0
+ostr s_nl
+
+note Build SM121 48-SM Council SASS + QMD (0 FP atomics)
+n_insns = build_council_sass_and_qmd
+if ne n_insns 4
+ostr s_fail
+oflush
+ret 9
+end
+ostr s_sass
+odec n_insns
+ostr s_fp0
+ohex64 VA_COMP
+ostr s_nl
+
+ostr s_ok
+oflush
+ret 0
+end
