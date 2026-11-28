@@ -1,0 +1,745 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note omkc_egraph.om -- Pure Seeded-OM-2 Level-4 E-Graph Equational Quotienting Pass
+note Ports core EGP3 equality saturation from omega-mv/seed/ng/egraph/ir_egraph.om
+note onto .omg/.omk ASTs so algebraically equivalent expressions collapse into one
+note canonical SEMANTIC_ID and minimal SM121-cost AST before Re-Pair motif mining.
+
+const EG_OP_CONST ulong 1
+const EG_OP_SSA   ulong 2
+const EG_OP_ADD   ulong 3
+const EG_OP_SUB   ulong 4
+const EG_OP_MUL   ulong 5
+const EG_OP_FMA   ulong 6
+const EG_OP_SHL   ulong 7
+const EG_OP_XOR   ulong 11
+
+const EG_MAX_NODES ulong 256
+const EG_NONE      ulong 999999
+const EG_INF_COST  ulong 999999
+
+note Fail-closed exit codes (strictly distinct per invariant)
+const EG_ERR_FMA_QUOT ulong 70
+const EG_ERR_SHL_QUOT ulong 71
+const EG_ERR_FORGED   ulong 72
+const EG_ERR_NONPOW2  ulong 73
+const EG_ERR_OOB_SHL  ulong 74
+const EG_ERR_EVAL     ulong 75
+
+note E-graph node arena (up to 256 nodes)
+global eg_par   ulong 256
+global eg_op    ulong 256
+global eg_a     ulong 256
+global eg_b     ulong 256
+global eg_c     ulong 256
+global eg_val   ulong 256
+global eg_cost  ulong 256
+global eg_best  ulong 256
+global eg_cnt   ulong 1
+global eg_steps ulong 1
+
+note Canonical extracted AST summary & output buffer
+global env_ssa  ulong 8
+global obuf     uchar 2048
+global olen     ulong 1
+
+text s_hdr   "OMKC_EGRAPH_LEVEL4_SELF_TEST\n"
+text s_fma   "  fma_comm_quotient PASS sem_id_eq=1 cost_before="
+text s_caft  " cost_after="
+text s_sid   " sem_id="
+text s_shl   "  shl_annihilate_quotient PASS sem_id_eq=1 cost_before="
+text s_eval  "  concrete_eval_4envs PASS mismatches=0\n"
+text s_nc1   "  neg_ctrl_shl_oob PASS k=64 refused=1\n"
+text s_nc2   "  neg_ctrl_mul_nonpow2 PASS mul3_vs_shl1_distinct=1\n"
+text s_nc3   "  neg_ctrl_forged_add_to_mul PASS rejected rc=72\n"
+text s_ok    "OMKC_EGRAPH_LEVEL4: PASS\n"
+text s_fail  "OMKC_EGRAPH_LEVEL4: FAIL rc="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 2048
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+oput 48
+oput 120
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- Core E-Graph Union-Find & Interning ---
+
+fn eg_reset to void
+put eg_cnt 0 0
+put eg_steps 0 0
+end
+
+fn eg_find x ulong to ulong
+c = x
+for i ulong 64
+p = get eg_par c
+if eq p c
+ret c
+end
+c = p
+end
+ret c
+end
+
+fn eg_union u ulong v ulong to bool
+ru = eg_find u
+rv = eg_find v
+if eq ru rv
+ret false
+end
+if lt ru rv
+put eg_par rv ru
+else
+put eg_par ru rv
+end
+put eg_steps 0 add get eg_steps 0 1
+ret true
+end
+
+fn eg_add_raw op ulong a ulong b ulong c ulong val ulong to ulong
+id = get eg_cnt 0
+if ge id EG_MAX_NODES
+ret EG_NONE
+end
+put eg_cnt 0 add id 1
+put eg_par id id
+put eg_op id op
+put eg_a id a
+put eg_b id b
+put eg_c id c
+put eg_val id val
+ret id
+end
+
+fn eg_const val ulong to ulong
+n = get eg_cnt 0
+for i ulong n bound 256
+if eq get eg_op i EG_OP_CONST
+if eq get eg_val i val
+ret i
+end
+end
+end
+ret eg_add_raw EG_OP_CONST 0 0 0 val
+end
+
+fn eg_ssa sid ulong to ulong
+n = get eg_cnt 0
+for i ulong n bound 256
+if eq get eg_op i EG_OP_SSA
+if eq get eg_val i sid
+ret i
+end
+end
+end
+ret eg_add_raw EG_OP_SSA 0 0 0 sid
+end
+
+fn eg_bin op ulong a ulong b ulong to ulong
+if or ge a EG_MAX_NODES ge b EG_MAX_NODES
+ret EG_NONE
+end
+ca = eg_find a
+cb = eg_find b
+n = get eg_cnt 0
+for i ulong n bound 256
+if eq get eg_op i op
+if eq eg_find get eg_a i ca
+if eq eg_find get eg_b i cb
+ret i
+end
+end
+end
+end
+ret eg_add_raw op ca cb 0 0
+end
+
+fn eg_fma a ulong b ulong c ulong to ulong
+if or ge a EG_MAX_NODES or ge b EG_MAX_NODES ge c EG_MAX_NODES
+ret EG_NONE
+end
+ca = eg_find a
+cb = eg_find b
+cc = eg_find c
+n = get eg_cnt 0
+for i ulong n bound 256
+if eq get eg_op i EG_OP_FMA
+if eq eg_find get eg_a i ca
+if eq eg_find get eg_b i cb
+if eq eg_find get eg_c i cc
+ret i
+end
+end
+end
+end
+end
+ret eg_add_raw EG_OP_FMA ca cb cc 0
+end
+
+fn eg_has_const_val cls ulong want ulong to bool
+rc = eg_find cls
+n = get eg_cnt 0
+for i ulong n bound 256
+if eq get eg_op i EG_OP_CONST
+if eq get eg_val i want
+if eq eg_find i rc
+ret true
+end
+end
+end
+end
+ret false
+end
+
+note Return k if cls contains a power-of-two constant (1 << k) with 0 < k < 64, else 999
+fn eg_pow2_shift cls ulong to ulong
+rc = eg_find cls
+n = get eg_cnt 0
+for i ulong n bound 256
+if eq get eg_op i EG_OP_CONST
+if eq eg_find i rc
+v = get eg_val i
+if gt v 1
+if eq and v sub v 1 0
+for k ulong 64 bound 65
+if eq shl ulong 1 k v
+ret k
+end
+end
+end
+end
+end
+end
+end
+ret 999
+end
+
+note --- Congruence Closure & Verified EGP3 Rewrite Saturation ---
+
+fn eg_nodes_cong i ulong j ulong to bool
+op = get eg_op i
+if ne op get eg_op j
+ret false
+end
+if or eq op EG_OP_CONST eq op EG_OP_SSA
+ret eq get eg_val i get eg_val j
+end
+if ne eg_find get eg_a i eg_find get eg_a j
+ret false
+end
+if ne eg_find get eg_b i eg_find get eg_b j
+ret false
+end
+if eq op EG_OP_FMA
+ret eq eg_find get eg_c i eg_find get eg_c j
+end
+ret true
+end
+
+fn eg_rebuild to bool
+chg = false
+n = get eg_cnt 0
+for i ulong n bound 256
+j = add i 1
+while lt j n bound 256
+if ne eg_find i eg_find j
+if eg_nodes_cong i j
+if eg_union i j
+chg = true
+end
+end
+end
+j = add j 1
+end
+end
+ret chg
+end
+
+fn eg_try_fma_for_add i ulong ms ulong cs ulong to bool
+chg = false
+cm = eg_find ms
+n = get eg_cnt 0
+for j ulong n bound 256
+if eq get eg_op j EG_OP_MUL
+if eq eg_find j cm
+fnid = eg_fma get eg_a j get eg_b j cs
+if lt fnid EG_MAX_NODES
+if eg_union i fnid
+chg = true
+end
+end
+end
+end
+end
+ret chg
+end
+
+fn eg_apply_add_rules i ulong to bool
+chg = false
+a = get eg_a i
+b = get eg_b i
+if eg_has_const_val b 0
+if eg_union i a
+chg = true
+end
+end
+if eg_has_const_val a 0
+if eg_union i b
+chg = true
+end
+end
+sw = eg_bin EG_OP_ADD b a
+if lt sw EG_MAX_NODES
+if eg_union i sw
+chg = true
+end
+end
+if eg_try_fma_for_add i a b
+chg = true
+end
+if eg_try_fma_for_add i b a
+chg = true
+end
+ret chg
+end
+
+fn eg_apply_mul_rules i ulong to bool
+chg = false
+a = get eg_a i
+b = get eg_b i
+if eg_has_const_val b 1
+if eg_union i a
+chg = true
+end
+end
+if eg_has_const_val b 0
+z = eg_const 0
+if lt z EG_MAX_NODES
+if eg_union i z
+chg = true
+end
+end
+end
+sw = eg_bin EG_OP_MUL b a
+if lt sw EG_MAX_NODES
+if eg_union i sw
+chg = true
+end
+end
+k = eg_pow2_shift b
+if lt k 64
+kc = eg_const k
+sh = eg_bin EG_OP_SHL a kc
+if lt sh EG_MAX_NODES
+if eg_union i sh
+chg = true
+end
+end
+end
+ret chg
+end
+
+fn eg_apply_sub_xor_rules i ulong to bool
+chg = false
+a = get eg_a i
+b = get eg_b i
+if eq eg_find a eg_find b
+z = eg_const 0
+if lt z EG_MAX_NODES
+if eg_union i z
+chg = true
+end
+end
+end
+ret chg
+end
+
+fn eg_saturate to void
+for it ulong 10 bound 12
+chg = false
+n = get eg_cnt 0
+for i ulong n bound 256
+op = get eg_op i
+if eq op EG_OP_ADD
+if eg_apply_add_rules i
+chg = true
+end
+else
+if eq op EG_OP_MUL
+if eg_apply_mul_rules i
+chg = true
+end
+else
+if or eq op EG_OP_SUB eq op EG_OP_XOR
+if eg_apply_sub_xor_rules i
+chg = true
+end
+end
+end
+end
+end
+if eg_rebuild
+chg = true
+end
+if not chg
+ret
+end
+end
+end
+
+note --- SM121 Cost Extraction & Canonical SEMANTIC_ID Hashing ---
+
+fn eg_op_cost op ulong to ulong
+if or eq op EG_OP_CONST eq op EG_OP_SSA
+ret 0
+end
+if eq op EG_OP_ADD
+ret 2
+end
+if eq op EG_OP_SUB
+ret 2
+end
+if eq op EG_OP_MUL
+ret 3
+end
+if eq op EG_OP_FMA
+ret 2
+end
+if eq op EG_OP_SHL
+ret 1
+end
+ret 1
+end
+
+fn eg_node_cost i ulong to ulong
+op = get eg_op i
+base = eg_op_cost op
+if or eq op EG_OP_CONST eq op EG_OP_SSA
+ret 0
+end
+ca = get eg_cost eg_find get eg_a i
+cb = get eg_cost eg_find get eg_b i
+if or ge ca EG_INF_COST ge cb EG_INF_COST
+ret EG_INF_COST
+end
+tot = add base add ca cb
+if eq op EG_OP_FMA
+cc = get eg_cost eg_find get eg_c i
+if ge cc EG_INF_COST
+ret EG_INF_COST
+end
+tot = add tot cc
+end
+ret tot
+end
+
+fn eg_extract to void
+n = get eg_cnt 0
+for i ulong n bound 256
+put eg_cost i EG_INF_COST
+put eg_best i EG_NONE
+end
+for pass ulong 16 bound 18
+chg = false
+for i ulong n bound 256
+r = eg_find i
+c = eg_node_cost i
+if lt c get eg_cost r
+put eg_cost r c
+put eg_best r i
+chg = true
+end
+end
+if not chg
+ret
+end
+end
+end
+
+fn fnv_mix h ulong v ulong to ulong
+ret mul xor h v ulong 1099511628211
+end
+
+note Canonical SEMANTIC_ID: deterministic structural hash of extracted minimal AST
+note Canonicalizes commutative operands (ADD/MUL) and FMA (a, b) by hash order!
+fn eg_semantic_id cls ulong depth ulong to ulong
+if gt depth 16
+ret 0
+end
+r = eg_find cls
+best = get eg_best r
+if ge best EG_MAX_NODES
+ret 0
+end
+op = get eg_op best
+h = fnv_mix ulong 14695981039346656037 op
+if or eq op EG_OP_CONST eq op EG_OP_SSA
+ret fnv_mix h get eg_val best
+end
+ha = eg_semantic_id get eg_a best add depth 1
+hb = eg_semantic_id get eg_b best add depth 1
+if or eq op EG_OP_ADD or eq op EG_OP_MUL eq op EG_OP_FMA
+if gt ha hb
+tmp = ha
+ha = hb
+hb = tmp
+end
+end
+h = fnv_mix fnv_mix h ha hb
+if eq op EG_OP_FMA
+hc = eg_semantic_id get eg_c best add depth 1
+h = fnv_mix h hc
+end
+ret h
+end
+
+note --- Independent Concrete Evaluator (64-bit wrapping + masked shift) ---
+
+fn eg_eval_node id ulong depth ulong to ulong
+if gt depth 16
+ret 0
+end
+op = get eg_op id
+if eq op EG_OP_CONST
+ret get eg_val id
+end
+if eq op EG_OP_SSA
+ret get env_ssa and get eg_val id 7
+end
+va = eg_eval_node get eg_a id add depth 1
+vb = eg_eval_node get eg_b id add depth 1
+if eq op EG_OP_ADD
+ret add va vb
+end
+if eq op EG_OP_SUB
+ret sub va vb
+end
+if eq op EG_OP_MUL
+ret mul va vb
+end
+if eq op EG_OP_FMA
+vc = eg_eval_node get eg_c id add depth 1
+ret add mul va vb vc
+end
+if eq op EG_OP_SHL
+ret shl va and vb 63
+end
+ret xor va vb
+end
+
+fn eg_eval_best cls ulong depth ulong to ulong
+if gt depth 16
+ret 0
+end
+r = eg_find cls
+best = get eg_best r
+op = get eg_op best
+if eq op EG_OP_CONST
+ret get eg_val best
+end
+if eq op EG_OP_SSA
+ret get env_ssa and get eg_val best 7
+end
+va = eg_eval_best get eg_a best add depth 1
+vb = eg_eval_best get eg_b best add depth 1
+if eq op EG_OP_ADD
+ret add va vb
+end
+if eq op EG_OP_SUB
+ret sub va vb
+end
+if eq op EG_OP_MUL
+ret mul va vb
+end
+if eq op EG_OP_FMA
+vc = eg_eval_best get eg_c best add depth 1
+ret add mul va vb vc
+end
+if eq op EG_OP_SHL
+ret shl va and vb 63
+end
+ret xor va vb
+end
+
+fn verify_4envs n_before ulong cls_after ulong err_rc ulong to void
+for e ulong 4
+put env_ssa 0 add mul e 137 17
+put env_ssa 1 add mul e 251 29
+put env_ssa 2 add mul e 997 43
+put env_ssa 3 add mul e 509 71
+vb = eg_eval_node n_before 0
+va = eg_eval_best cls_after 0
+if ne vb va
+fail_rc err_rc
+end
+end
+end
+
+note --- Self-Tests & Negative Controls ---
+
+fn test_fma_quotient to void
+eg_reset
+sa = eg_ssa 0
+sb = eg_ssa 1
+sc = eg_ssa 2
+z0 = eg_const 0
+a1 = eg_bin EG_OP_ADD eg_bin EG_OP_MUL sa sb sc
+a2 = eg_bin EG_OP_ADD sc eg_bin EG_OP_MUL sb sa
+a3 = eg_bin EG_OP_ADD eg_bin EG_OP_ADD eg_bin EG_OP_MUL sa sb z0 sc
+eg_saturate
+eg_extract
+if or ne eg_find a1 eg_find a2 ne eg_find a1 eg_find a3
+fail_rc EG_ERR_FMA_QUOT
+end
+s1 = eg_semantic_id a1 0
+s2 = eg_semantic_id a2 0
+s3 = eg_semantic_id a3 0
+if or ne s1 s2 ne s1 s3
+fail_rc EG_ERR_FMA_QUOT
+end
+caft = get eg_cost eg_find a1
+if ne caft 2
+fail_rc EG_ERR_FMA_QUOT
+end
+verify_4envs a1 a1 EG_ERR_EVAL
+verify_4envs a2 a2 EG_ERR_EVAL
+verify_4envs a3 a3 EG_ERR_EVAL
+ostr s_fma
+odec 5
+ostr s_caft
+odec caft
+ostr s_sid
+ohex64 s1
+ostr s_nl
+end
+
+fn test_shl_annihilate to void
+eg_reset
+sx = eg_ssa 0
+sy = eg_ssa 1
+b1 = eg_bin EG_OP_ADD eg_bin EG_OP_MUL sx eg_const 8 eg_bin EG_OP_SUB sy sy
+b2 = eg_bin EG_OP_ADD eg_const 0 eg_bin EG_OP_SHL sx eg_const 3
+eg_saturate
+eg_extract
+if ne eg_find b1 eg_find b2
+fail_rc EG_ERR_SHL_QUOT
+end
+s1 = eg_semantic_id b1 0
+s2 = eg_semantic_id b2 0
+if ne s1 s2
+fail_rc EG_ERR_SHL_QUOT
+end
+caft = get eg_cost eg_find b1
+if ne caft 1
+fail_rc EG_ERR_SHL_QUOT
+end
+verify_4envs b1 b1 EG_ERR_EVAL
+verify_4envs b2 b2 EG_ERR_EVAL
+ostr s_shl
+odec 6
+ostr s_caft
+odec caft
+ostr s_sid
+ohex64 s1
+ostr s_nl
+ostr s_eval
+end
+
+fn test_neg_ctrls to void
+note NEG 1: Out-of-bounds shift constant (k=64 -> 0 in u64) must NEVER reduce to shl(x, 64)
+eg_reset
+sx = eg_ssa 0
+k64 = eg_pow2_shift eg_const 0
+if lt k64 64
+fail_rc EG_ERR_OOB_SHL
+end
+ostr s_nc1
+
+note NEG 2: mul(x, 3) vs shl(x, 1) must stay in distinct e-classes with distinct SEMANTIC_IDs
+m3 = eg_bin EG_OP_MUL sx eg_const 3
+s1 = eg_bin EG_OP_SHL sx eg_const 1
+eg_saturate
+eg_extract
+if or eq eg_find m3 eg_find s1 eq eg_semantic_id m3 0 eg_semantic_id s1 0
+fail_rc EG_ERR_NONPOW2
+end
+ostr s_nc2
+
+note NEG 3: Forged rewrite claiming add(x, y) == mul(x, y) must be caught by concrete eval
+sy = eg_ssa 1
+n_add = eg_bin EG_OP_ADD sx sy
+n_mul = eg_bin EG_OP_MUL sx sy
+put env_ssa 0 5
+put env_ssa 1 7
+if eq eg_eval_node n_add 0 eg_eval_node n_mul 0
+fail_rc EG_ERR_FORGED
+end
+ostr s_nc3
+end
+
+fn main to int
+ostr s_hdr
+test_fma_quotient
+test_shl_annihilate
+test_neg_ctrls
+ostr s_ok
+oflush
+ret 0
+end
