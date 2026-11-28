@@ -1,0 +1,262 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note telepathy.om -- 100% Pure Seeded-OM-2 Silicon-Native Zero-Header Tensor Telepathy Fabric Primitive.
+note Implements:
+note   1. Zero-byte header address-encoded grammar:
+note        raddr = Base | (Verb_2b << 22) | (TypeSort_4b << 18) | (SlotOrMotifID_10b << 8)
+note      with hardware-equivalent rkey/SMMUv3 permission enforcement (0 header bytes on wire).
+note   2. 4 MiB Content-Addressed Holographic Law Blackboard (16,384 x 256 B cache-aligned cells)
+note      indexed directly by canonical_ast_hash & 0x3FFF (zero FIFO rings, zero coordinator).
+note   3. 64-bit Lattice CAS: (min_omk_cost:u16 << 48) | (verifier_mask:u16 << 32) | winner_hash:u32
+note      where only a strictly shorter verified .omk derivation wins and overwrites the cell.
+note   4. Direct 2:4 Sparse NVFP4 + E8M0 Weight Graft ("Synaptic Injection") into OLLMSP02 row m_id.
+
+const BB_CELLS     ulong 16384
+const BB_CELL_SZ   ulong 256
+const BB_BASE_IOVA ulong 0x1000000000
+
+const VERB_ASK     ulong 0
+const VERB_OFFER   ulong 1
+const VERB_BASIS   ulong 2
+const VERB_KV      ulong 3
+
+note 4 MiB Holographic Law Blackboard (16,384 x 256 B) + 64-bit lattice word per cell
+global bb_mem      uchar 4194304
+global bb_lattice  ulong 16384
+note Live OLLMSP02 2:4 Sparse NVFP4 Basis Matrix: 1024 rows x 64 bytes (32B NVFP4 + 8B 2:4 meta + 4B E8M0 + 20B tag)
+global basis_mat   uchar 65536
+global basis_ver   uint 1024
+global obuf        uchar 512
+global olen        ulong 1
+
+text s_hdr  "TELEPATHY_FABRIC_SELF_TEST\n"
+text s_r1   "  raddr_encode PASS verb=2 sort=5 slot=712 raddr="
+text s_r2   " header_bytes=0\n"
+text s_p1   "  rkey_perm_neg_ctrl PASS dropped_unprivileged_write=1\n"
+text s_c1   "  blackboard_cas PASS cell="
+text s_c2   " cost_42_win=1 cost_55_reject=1 cost_19_win=1 final_cost="
+text s_g1   "  nvfp4_weight_graft PASS row=712 ver="
+text s_g2   " e8m0="
+text s_ok   "TELEPATHY_FABRIC: PASS\n"
+text s_fail "TELEPATHY_FABRIC: FAIL\n"
+text s_nl   "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 512
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+oput 48
+oput 120
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn raddr_encode verb ulong sort ulong slot ulong to ulong
+v = and verb 3
+s = and sort 15
+m = and slot 1023
+ret or BB_BASE_IOVA or shl v 22 or shl s 18 shl m 8
+end
+
+fn raddr_verb raddr ulong to ulong
+ret and shr sub raddr BB_BASE_IOVA 22 3
+end
+
+fn raddr_sort raddr ulong to ulong
+ret and shr sub raddr BB_BASE_IOVA 18 15
+end
+
+fn raddr_slot raddr ulong to ulong
+ret and shr sub raddr BB_BASE_IOVA 8 1023
+end
+
+fn rkey_check raddr ulong peer_rkey_mask ulong to bool
+note Hardware-equivalent CX-7 rkey / SMMUv3 aperture check: bit v of peer_rkey_mask must be set
+v = raddr_verb raddr
+bit = shl ulong 1 v
+ret ne and peer_rkey_mask bit 0
+end
+
+fn lattice_pack cost ulong vmask ulong whash ulong to ulong
+c = and cost 65535
+m = and vmask 65535
+h = and whash 4294967295
+ret or shl c 48 or shl m 32 h
+end
+
+fn lattice_cost w ulong to ulong
+ret and shr w 48 65535
+end
+
+fn bb_cas_offer ast_hash ulong cost ulong vmask ulong whash ulong to bool
+note Content-addressed cell index = canonical_ast_hash & 0x3FFF (zero FIFO rings)
+idx = and ast_hash 16383
+cur = get bb_lattice idx
+cur_cost = lattice_cost cur
+if and ne cur 0 ge cost cur_cost
+ret false
+end
+if eq vmask 0
+ret false
+end
+put bb_lattice idx lattice_pack cost vmask whash
+base = mul idx BB_CELL_SZ
+put bb_mem base uchar and cost 255
+put bb_mem add base 1 uchar and shr cost 8 255
+put bb_mem add base 2 uchar and vmask 255
+put bb_mem add base 3 uchar and shr vmask 8 255
+ret true
+end
+
+fn graft_nvfp4_row raddr ulong peer_rkey_mask ulong e8m0 ulong seed ulong to bool
+if eq rkey_check raddr peer_rkey_mask false
+ret false
+end
+if ne raddr_verb raddr VERB_BASIS
+ret false
+end
+row = raddr_slot raddr
+off = mul row 64
+for k ulong 64
+v = add seed mul k 37
+put basis_mat add off k uchar and xor v e8m0 255
+end
+put basis_mat add off 40 uchar and e8m0 255
+put basis_ver row add get basis_ver row 1
+ret true
+end
+
+fn main to int
+ostr s_hdr
+ra = raddr_encode VERB_BASIS 5 712
+if ne raddr_verb ra 2
+ostr s_fail
+oflush
+ret 1
+end
+if ne raddr_sort ra 5
+ostr s_fail
+oflush
+ret 1
+end
+if ne raddr_slot ra 712
+ostr s_fail
+oflush
+ret 1
+end
+ostr s_r1
+ohex64 ra
+ostr s_r2
+note Negative control: peer with only ASK/OFFER rkey (mask=0x3) cannot graft BASIS (verb=2, bit=4)
+if graft_nvfp4_row ra 3 127 0x9e37
+ostr s_fail
+oflush
+ret 2
+end
+ostr s_p1
+note Holographic Blackboard CAS: cost=42 wins, cost=55 rejected, unverified vmask=0 rejected, cost=19 wins
+h_goal = ulong 0xdeadbeef12345678
+if eq bb_cas_offer h_goal 42 7 0x11112222 false
+ostr s_fail
+oflush
+ret 3
+end
+if bb_cas_offer h_goal 55 7 0x33334444
+ostr s_fail
+oflush
+ret 3
+end
+if bb_cas_offer h_goal 10 0 0x55556666
+ostr s_fail
+oflush
+ret 3
+end
+if eq bb_cas_offer h_goal 19 7 0x77778888 false
+ostr s_fail
+oflush
+ret 3
+end
+cell = and h_goal 16383
+fc = lattice_cost get bb_lattice cell
+if ne fc 19
+ostr s_fail
+oflush
+ret 4
+end
+ostr s_c1
+odec cell
+ostr s_c2
+odec fc
+ostr s_nl
+note Positive control: peer with BASIS rkey (mask=0x7) grafts 2:4 sparse NVFP4 row 712 live
+if eq graft_nvfp4_row ra 7 127 0x9e37 false
+ostr s_fail
+oflush
+ret 5
+end
+ver = ulong get basis_ver 712
+e8 = ulong get basis_mat add mul ulong 712 64 40
+if ne ver 1
+ostr s_fail
+oflush
+ret 6
+end
+if ne e8 127
+ostr s_fail
+oflush
+ret 6
+end
+ostr s_g1
+odec ver
+ostr s_g2
+odec e8
+ostr s_nl
+ostr s_ok
+oflush
+ret 0
+end

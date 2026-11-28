@@ -1,0 +1,694 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note omkc.om -- 100% Pure Seeded-OM-2 Self-Bootstrapping OMK01 Motif-DAG Compiler + OMKP Droid Wire Firewall.
+note Zero C, zero Python, zero LLVM, zero external deps.
+note Commands:
+note   omkc pack   <in.bin>    <out.omk>                 -- mine Re-Pair motif DAG (freq>=3, V<=768) & emit OMK01
+note   omkc unpack <in.omk>    <out.bin>                 -- expand OMK01 back to bit-exact original bytes
+note   omkc verify <in.bin>    <in.omk>                  -- verify bit-exact roundtrip (exit 0 PASS, exit 61 FAIL)
+note   omkc frame  <in.omk>    <out.omkp>                -- wrap OMK01 into 24B OMKP droid RDMA wire frame (ASK)
+note   omkc gate   <basis.omk> <in.omkp>                 -- O(1) ingress firewall: magic, verb, basis_hash, 10-bit tokens
+
+const OMK_MAX_IN   ulong 262144
+const OMK_MAX_MOT  ulong 512
+const OMK_MIN_FREQ ulong 3
+
+global inbuf   uchar 262144
+global outbuf  uchar 262144
+global seq_a   ushort 262144
+global seq_b   ushort 262144
+global mot_a   ushort 512
+global mot_b   ushort 512
+global pcnt    uint 1048576
+global pmark   uint 1048576
+global pgen    uint 1
+global stk     ushort 2048
+global argb    uchar 512
+global obuf    uchar 512
+global olen    ulong 1
+global gstate  ulong 16
+
+text s_use  "usage: omkc <pack|unpack|verify|frame|gate> <arg1> <arg2>\n"
+text s_pk   "pack"
+text s_up   "unpack"
+text s_vf   "verify"
+text s_fr   "frame"
+text s_gt   "gate"
+text s_m1   "OMKC_PACK PASS in="
+text s_m2   " toks="
+text s_m3   " motifs="
+text s_m4   " out_omk="
+text s_m5   " basis_hash="
+text s_u1   "OMKC_UNPACK PASS in_omk="
+text s_u2   " out="
+text s_v1   "OMKC_VERIFY PASS bit_exact=1 bytes="
+text s_vf1  "OMKC_VERIFY FAIL code=61 reason=tamper_or_mismatch\n"
+text s_f1   "OMKP_FRAME PASS verb=0 toks="
+text s_f2   " bytes="
+text s_g1   "OMKP_GATE PASS verb="
+text s_g2   " toks="
+text s_g3   " bytes="
+text s_g4   " basis_hash="
+text s_gbad "OMKP_GATE DROP code="
+text s_nl   "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 512
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+oput 48
+oput 120
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn arg_eq idx ulong s view uchar * to bool
+n = argread idx argb 0 511
+if lt n 0
+ret false
+end
+if ne ulong n len s
+ret false
+end
+for i ulong len s bound 64
+if ne get argb i get s i
+ret false
+end
+end
+ret true
+end
+
+fn rd_file idx ulong dst_is_out bool to long
+n = argread idx argb 0 511
+if le n 0
+ret neg long 1
+end
+fd = int fopen argb 0 ulong n 0 0
+if lt fd 0
+ret long fd
+end
+tot = ulong 0
+while lt tot OMK_MAX_IN bound 1024
+r = long 0
+if dst_is_out
+r = read fd outbuf tot sub OMK_MAX_IN tot
+else
+r = read fd inbuf tot sub OMK_MAX_IN tot
+end
+if lt r 0
+c = fclose fd
+ret r
+end
+if eq r 0
+break
+end
+tot = add tot ulong r
+end
+c = fclose fd
+ret long tot
+end
+
+fn wr_file idx ulong nbytes ulong src_is_out bool to long
+n = argread idx argb 0 511
+if le n 0
+ret neg long 1
+end
+note O_WRONLY|O_CREAT|O_TRUNC = 577 (portable omc flag), mode 0644 = 420
+fd = int fopen argb 0 ulong n 577 420
+if lt fd 0
+ret long fd
+end
+p = ulong 0
+while lt p nbytes bound 1024
+r = long 0
+if src_is_out
+r = write fd outbuf p sub nbytes p
+else
+r = write fd inbuf p sub nbytes p
+end
+if le r 0
+c = fclose fd
+ret neg long 1
+end
+p = add p ulong r
+end
+c = fclose fd
+ret long nbytes
+end
+
+fn ob_w16 off ulong v ulong to void
+put outbuf off uchar and v 255
+put outbuf add off 1 uchar and shr v 8 255
+end
+
+fn ob_w32 off ulong v ulong to void
+for k ulong 4
+put outbuf add off k uchar and shr v mul k 8 255
+end
+end
+
+fn ob_w64 off ulong v ulong to void
+for k ulong 8
+put outbuf add off k uchar and shr v mul k 8 255
+end
+end
+
+fn in_r16 off ulong to ulong
+ret or ulong get inbuf off shl ulong get inbuf add off 1 8
+end
+
+fn in_r32 off ulong to ulong
+v = ulong 0
+for k ulong 4
+v = or v shl ulong get inbuf add off k mul k 8
+end
+ret v
+end
+
+fn in_r64 off ulong to ulong
+v = ulong 0
+for k ulong 8
+v = or v shl ulong get inbuf add off k mul k 8
+end
+ret v
+end
+
+fn omk_basis_hash nm ulong to ulong
+note 64-bit FNV-1a Merkle prefix over canonical OLLMSP02 motif table
+h = ulong 14695981039346656037
+pr = ulong 1099511628211
+h = mul xor h nm pr
+for m ulong nm bound 512
+a = ulong get mot_a m
+b = ulong get mot_b m
+h = mul xor h and a 255 pr
+h = mul xor h shr a 8 pr
+h = mul xor h and b 255 pr
+h = mul xor h shr b 8 pr
+end
+ret h
+end
+
+fn omk_find_best cur_n ulong to ulong
+g = add get pgen 0 1
+put pgen 0 g
+best_c = uint 0
+best_p = ulong 0
+if lt cur_n 2
+ret 0
+end
+lim = sub cur_n 1
+for i ulong lim bound 262144
+a = ulong get seq_a i
+b = ulong get seq_a add i 1
+if and ne a 0 ne b 0
+k = or shl a 10 b
+if ne get pmark k g
+put pmark k g
+put pcnt k 1
+else
+c = add get pcnt k 1
+put pcnt k c
+if gt c best_c
+best_c = c
+best_p = k
+end
+end
+end
+end
+if lt ulong best_c OMK_MIN_FREQ
+ret 0
+end
+ret or shl ulong best_c 32 best_p
+end
+
+fn omk_apply_pair cur_n ulong pa ulong pb ulong tid ushort to ulong
+out_n = ulong 0
+i = ulong 0
+while lt i cur_n bound 262144
+matched = ulong 0
+if lt add i 1 cur_n
+a = ulong get seq_a i
+b = ulong get seq_a add i 1
+if and eq a pa eq b pb
+matched = 1
+end
+end
+if eq matched 1
+put seq_b out_n tid
+out_n = add out_n 1
+i = add i 2
+else
+put seq_b out_n get seq_a i
+out_n = add out_n 1
+i = add i 1
+end
+end
+for j ulong out_n bound 262144
+put seq_a j get seq_b j
+end
+ret out_n
+end
+
+fn omk_emit_stream pos_in ulong cur_n ulong to ulong
+pos = pos_in
+bits = ulong 0
+nb = ulong 0
+for i ulong cur_n bound 262144
+t = and ulong get seq_a i 1023
+bits = or bits shl t nb
+nb = add nb 10
+while ge nb 8 bound 4
+put outbuf pos uchar and bits 255
+pos = add pos 1
+bits = shr bits 8
+nb = sub nb 8
+end
+end
+if gt nb 0
+put outbuf pos uchar and bits 255
+pos = add pos 1
+end
+ret pos
+end
+
+fn omk_pack_mem in_n ulong to ulong
+for i ulong in_n bound 262144
+put seq_a i ushort get inbuf i
+end
+cur_n = in_n
+nm = ulong 0
+for m ulong OMK_MAX_MOT bound 512
+res = omk_find_best cur_n
+if eq res 0
+break
+end
+pk = and res 1048575
+pa = shr pk 10
+pb = and pk 1023
+put mot_a nm ushort pa
+put mot_b nm ushort pb
+tid = ushort add 256 nm
+cur_n = omk_apply_pair cur_n pa pb tid
+nm = add nm 1
+end
+put outbuf 0 79
+put outbuf 1 77
+put outbuf 2 75
+put outbuf 3 48
+put outbuf 4 49
+put outbuf 5 0
+put outbuf 6 0
+put outbuf 7 0
+ob_w32 8 nm
+ob_w32 12 cur_n
+pos = ulong 16
+for m ulong nm bound 512
+ob_w16 pos ulong get mot_a m
+ob_w16 add pos 2 ulong get mot_b m
+pos = add pos 4
+end
+pos = omk_emit_stream pos cur_n
+bh = omk_basis_hash nm
+ostr s_m1
+odec in_n
+ostr s_m2
+odec cur_n
+ostr s_m3
+odec nm
+ostr s_m4
+odec pos
+ostr s_m5
+ohex64 bh
+ostr s_nl
+oflush
+ret pos
+end
+
+fn omk_parse_hdr in_n ulong to long
+if lt in_n 16
+ret neg long 1
+end
+if ne ulong get inbuf 0 79
+ret neg long 2
+end
+if ne ulong get inbuf 1 77
+ret neg long 2
+end
+if ne ulong get inbuf 2 75
+ret neg long 2
+end
+if ne ulong get inbuf 3 48
+ret neg long 2
+end
+if ne ulong get inbuf 4 49
+ret neg long 2
+end
+nm = in_r32 8
+nt = in_r32 12
+if or gt nm OMK_MAX_MOT gt nt OMK_MAX_IN
+ret neg long 3
+end
+hdr_end = add 16 mul nm 4
+if gt hdr_end in_n
+ret neg long 4
+end
+for m ulong nm bound 512
+put mot_a m ushort in_r16 add 16 mul m 4
+put mot_b m ushort in_r16 add 18 mul m 4
+end
+put gstate 0 nm
+put gstate 1 nt
+put gstate 2 hdr_end
+ret long hdr_end
+end
+
+fn omk_expand_tok tok ulong nm ulong out_n_in ulong to long
+out_n = out_n_in
+sp = ulong 1
+put stk 0 ushort tok
+while gt sp 0 bound 4096
+sp = sub sp 1
+c = ulong get stk sp
+if lt c 256
+if ge out_n OMK_MAX_IN
+ret neg long 6
+end
+put outbuf out_n uchar c
+out_n = add out_n 1
+else
+mi = sub c 256
+if ge mi nm
+ret neg long 7
+end
+if ge add sp 2 2048
+ret neg long 8
+end
+put stk sp get mot_b mi
+put stk add sp 1 get mot_a mi
+sp = add sp 2
+end
+end
+ret long out_n
+end
+
+fn omk_unpack_mem in_n ulong to long
+rc = omk_parse_hdr in_n
+if lt rc 0
+ret rc
+end
+nm = get gstate 0
+nt = get gstate 1
+pi = get gstate 2
+bits = ulong 0
+nb = ulong 0
+out_n = ulong 0
+for i ulong nt bound 262144
+while lt nb 10 bound 4
+if ge pi in_n
+ret neg long 5
+end
+bits = or bits shl ulong get inbuf pi nb
+pi = add pi 1
+nb = add nb 8
+end
+tok = and bits 1023
+bits = shr bits 10
+nb = sub nb 10
+nx = omk_expand_tok tok nm out_n
+if lt nx 0
+ret nx
+end
+out_n = ulong nx
+end
+ret long out_n
+end
+
+fn omkp_copy_pay pi ulong pay_bytes ulong to void
+for k ulong pay_bytes bound 2048
+put outbuf add 24 k get inbuf add pi k
+end
+end
+
+fn omkp_build_frame in_n ulong to long
+if lt omk_parse_hdr in_n 0
+ret neg long 1
+end
+nt = get gstate 1
+if gt nt 1023
+nt = 1023
+end
+bh = omk_basis_hash get gstate 0
+put outbuf 0 79
+put outbuf 1 77
+put outbuf 2 75
+put outbuf 3 80
+put outbuf 4 0
+put outbuf 5 2
+ob_w16 6 nt
+ob_w64 8 bh
+ob_w32 16 1
+ob_w32 20 0
+pay_bytes = div add mul nt 10 7 8
+if gt add get gstate 2 pay_bytes in_n
+ret neg long 5
+end
+omkp_copy_pay get gstate 2 pay_bytes
+tot = add 24 pay_bytes
+ostr s_f1
+odec nt
+ostr s_f2
+odec tot
+ostr s_m5
+ohex64 bh
+ostr s_nl
+oflush
+ret long tot
+end
+
+fn omkp_gate_tokens nt ulong vmax ulong to int
+pi = ulong 24
+bits = ulong 0
+nb = ulong 0
+for i ulong nt bound 1024
+while lt nb 10 bound 4
+bits = or bits shl ulong get inbuf pi nb
+pi = add pi 1
+nb = add nb 8
+end
+tok = and bits 1023
+bits = shr bits 10
+nb = sub nb 10
+if ge tok vmax
+ret 63
+end
+end
+ret 0
+end
+
+fn omkp_gate_check pkt_n ulong exp_nm ulong exp_bh ulong to int
+if lt pkt_n 24
+ret 61
+end
+if ne ulong get inbuf 0 79
+ret 61
+end
+if ne ulong get inbuf 1 77
+ret 61
+end
+if ne ulong get inbuf 2 75
+ret 61
+end
+if ne ulong get inbuf 3 80
+ret 61
+end
+verb = ulong get inbuf 4
+if gt verb 4
+ret 63
+end
+nt = in_r16 6
+if gt nt 1023
+ret 63
+end
+if ne in_r64 8 exp_bh
+ret 62
+end
+rec_sz = ulong 0
+if ne and ulong get inbuf 5 1 0
+rec_sz = 32
+end
+if ne pkt_n add 24 add div add mul nt 10 7 8 rec_sz
+ret 63
+end
+if ne omkp_gate_tokens nt add 256 exp_nm 0
+ret 63
+end
+ostr s_g1
+odec verb
+ostr s_g2
+odec nt
+ostr s_g3
+odec pkt_n
+ostr s_g4
+ohex64 exp_bh
+ostr s_nl
+oflush
+ret 0
+end
+
+fn main to int
+if lt argcnt 4
+ostr s_use
+oflush
+ret 2
+end
+if arg_eq 1 s_pk
+in_n = rd_file 2 false
+if le in_n 0
+ret 70
+end
+out_n = omk_pack_mem ulong in_n
+if le wr_file 3 out_n true 0
+ret 70
+end
+ret 0
+end
+if arg_eq 1 s_up
+in_n = rd_file 2 false
+if le in_n 0
+ret 70
+end
+out_n = omk_unpack_mem ulong in_n
+if lt out_n 0
+ret 61
+end
+if le wr_file 3 ulong out_n true 0
+ret 70
+end
+ostr s_u1
+odec ulong in_n
+ostr s_u2
+odec ulong out_n
+ostr s_nl
+oflush
+ret 0
+end
+if arg_eq 1 s_vf
+orig_n = rd_file 2 true
+if le orig_n 0
+ret 70
+end
+for i ulong ulong orig_n bound 262144
+put seq_b i ushort get outbuf i
+end
+omk_n = rd_file 3 false
+if le omk_n 0
+ret 70
+end
+dec_n = omk_unpack_mem ulong omk_n
+if ne dec_n orig_n
+ostr s_vf1
+oflush
+ret 61
+end
+for i ulong ulong orig_n bound 262144
+if ne ushort get outbuf i get seq_b i
+ostr s_vf1
+oflush
+ret 61
+end
+end
+ostr s_v1
+odec ulong orig_n
+ostr s_nl
+oflush
+ret 0
+end
+if arg_eq 1 s_fr
+in_n = rd_file 2 false
+if le in_n 0
+ret 70
+end
+out_n = omkp_build_frame ulong in_n
+if lt out_n 0
+ret 61
+end
+if le wr_file 3 ulong out_n true 0
+ret 70
+end
+ret 0
+end
+if arg_eq 1 s_gt
+bn = rd_file 2 false
+if le bn 0
+ret 70
+end
+rc = omk_parse_hdr ulong bn
+if lt rc 0
+ret 61
+end
+exp_nm = get gstate 0
+exp_bh = omk_basis_hash exp_nm
+pn = rd_file 3 false
+if le pn 0
+ret 70
+end
+grc = omkp_gate_check ulong pn exp_nm exp_bh
+if ne grc 0
+ostr s_gbad
+odec ulong grc
+ostr s_nl
+oflush
+ret grc
+end
+ret 0
+end
+ostr s_use
+oflush
+ret 2
+end
