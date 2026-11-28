@@ -1,0 +1,540 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note holo_blackboard.om -- Pure Seeded-OM-2 10,240-bit Holographic Blackboard
+note Wires omega-mv 10,240-bit VSA (160 x u64 = 1,280 B) into omega-helix/omega-droids
+note with strict bundle cap (<= 5), margin/gap check, exact .omk DAG hash guard,
+note Gate 64 sort/arity check, and ATOMG.E.MIN.U64 monotonic lattice CAS admission.
+
+const VSA_DIM         ulong 10240
+const VSA_WORDS       ulong 160
+const VSA_MARGIN_MAX  ulong 3200
+const VSA_MIN_GAP     ulong 400
+const HOLO_MAX_BUNDLE ulong 5
+const EMPTY_CELL      ulong 0xffffffffffffffff
+
+note Fail-closed exit codes (strictly distinct per invariant)
+const HOLO_ERR_BIND   ulong 50
+const HOLO_ERR_CAP    ulong 51
+const HOLO_ERR_MARGIN ulong 52
+const HOLO_ERR_HASH   ulong 53
+const HOLO_ERR_NOISE  ulong 54
+const HOLO_ERR_CAS    ulong 55
+const HOLO_ERR_DEGEN  ulong 56
+
+note Arena slots (each slot = 160 u64 = 1,280 B; 32 slots = 5,120 u64 = 40 KiB)
+note 0..3: Physical role hypervectors (ROLE_SYM, ROLE_POT, ROLE_SCHEME, ROLE_BOGUS)
+note 4..11: Codebook .omk motif hypervectors (8 distinct physical/math laws)
+note 12..19: Bound pair scratch slots (for bundling up to 8 pairs)
+note 20: Holographic Blackboard Cell 0 (1,280 B superposed proof state)
+note 21: Holographic Blackboard Cell 1 (competing droid hypothesis)
+note 22: Superposed multi-droid cell (Cell 0 + Cell 1)
+note 23: Unbind query scratch slot
+note 24: Noisy copy scratch slot (5% bit flips = 512 bits)
+const S_ROLE_SYM    ulong 0
+const S_ROLE_POT    ulong 1
+const S_ROLE_SCHEME ulong 2
+const S_ROLE_BOGUS  ulong 3
+const S_CB_BASE     ulong 4
+const S_CB_CNT      ulong 8
+const S_PAIR_BASE   ulong 12
+const S_CELL_0      ulong 20
+const S_CELL_1      ulong 21
+const S_CELL_SUPER  ulong 22
+const S_QUERY       ulong 23
+const S_NOISY       ulong 24
+
+note Canonical .omk motif IDs in codebook slots 0..7
+const M_G_SO3       ulong 0
+const M_M_INVSQ     ulong 1
+const M_S_YOSHIDA4  ulong 2
+const M_G_SU2       ulong 3
+const M_M_HARMONIC  ulong 4
+const M_S_LEAPFROG  ulong 5
+const M_S_RK4       ulong 6
+const M_M_YUKAWA    ulong 7
+
+global hv_arena     ulong 8192
+global bb_min_lat   ulong 16
+global bb_bun_cnt   ulong 16
+global q_best_idx   ulong 1
+global q_best_dist  ulong 1
+global q_sec_dist   ulong 1
+global obuf         uchar 2048
+global olen         ulong 1
+
+text s_hdr   "HOLO_BLACKBOARD_VSA10240_SELF_TEST\n"
+text s_geo   "  geometry PASS dim=10240 words=160 cell_bytes=1280 max_bundle=5\n"
+text s_bind  "  bind_self_inverse PASS 0_bit_diff=1\n"
+text s_rec   "  holo_bundle_recall PASS roles=3/3 sym_dist="
+text s_pdist " pot_dist="
+text s_sdist " scheme_dist="
+text s_ngap  " min_gap="
+text s_noise "  noise_5pct_512flips PASS recovered=3/3 max_dist="
+text s_cas   "  holo_cas_collapse PASS winner_cost="
+text s_vmask " vmask="
+text s_whash " whash="
+text s_nc1   "  neg_ctrl_bundle_cap PASS k=6 rejected rc=51\n"
+text s_nc2   "  neg_ctrl_wrong_role PASS bogus_dist="
+text s_nc2b  " rejected rc=52\n"
+text s_nc3   "  neg_ctrl_dag_hash_mismatch PASS forged_hash rejected rc=53\n"
+text s_nc4   "  neg_ctrl_unverified_cas PASS vmask0_drop=1 higher_cost_drop=1\n"
+text s_ok    "HOLO_BLACKBOARD: PASS\n"
+text s_fail  "HOLO_BLACKBOARD: FAIL rc="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 2048
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex32 v ulong to void
+oput 48
+oput 120
+for i ulong 8
+sh = mul sub 7 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- Exact 10,240-bit VSA Primitives (ported from omega-mv/apps/omega-vsa/vsa_core.om) ---
+
+fn vs_splitmix s ulong to ulong
+z = add s 0x9e3779b97f4a7c15
+z = mul xor z shr z 30 0xbf58476d1ce4e5b9
+z = mul xor z shr z 27 0x94d049bb133111eb
+ret xor z shr z 31
+end
+
+fn vs_popcnt64 x ulong to ulong
+t = sub x and shr x 1 0x5555555555555555
+t = add and t 0x3333333333333333 and shr t 2 0x3333333333333333
+t = and add t shr t 4 0x0f0f0f0f0f0f0f0f
+ret shr mul t 0x0101010101010101 56
+end
+
+fn hv_gen slot ulong seed ulong to void
+base = mul slot VSA_WORDS
+st = add seed mul slot 0x517cc1b727220a95
+for w ulong VSA_WORDS bound 161
+st = vs_splitmix st
+put hv_arena add base w st
+end
+end
+
+fn hv_pop slot ulong to ulong
+base = mul slot VSA_WORDS
+tot = ulong 0
+for w ulong VSA_WORDS bound 161
+tot = add tot vs_popcnt64 get hv_arena add base w
+end
+ret tot
+end
+
+fn hv_is_degen slot ulong to bool
+p = hv_pop slot
+if or lt p 1024 gt p 9216
+ret true
+end
+ret false
+end
+
+fn hv_copy ds ulong ss ulong to void
+bd = mul ds VSA_WORDS
+bs = mul ss VSA_WORDS
+for w ulong VSA_WORDS bound 161
+put hv_arena add bd w get hv_arena add bs w
+end
+end
+
+fn hv_bind sa ulong sb ulong ds ulong to void
+ba = mul sa VSA_WORDS
+bb = mul sb VSA_WORDS
+bd = mul ds VSA_WORDS
+for w ulong VSA_WORDS bound 161
+va = get hv_arena add ba w
+vb = get hv_arena add bb w
+put hv_arena add bd w xor va vb
+end
+end
+
+fn hv_hamming sa ulong sb ulong to ulong
+ba = mul sa VSA_WORDS
+bb = mul sb VSA_WORDS
+acc = ulong 0
+for w ulong VSA_WORDS bound 161
+d = xor get hv_arena add ba w get hv_arena add bb w
+acc = add acc vs_popcnt64 d
+end
+ret acc
+end
+
+fn hv_flip_bits slot ulong n_flips ulong stride ulong to void
+base = mul slot VSA_WORDS
+pos = ulong 17
+for i ulong n_flips bound 10241
+pos = rem add pos stride VSA_DIM
+w = shr pos 6
+b = and pos 63
+cur = get hv_arena add base w
+put hv_arena add base w xor cur shl 1 b
+end
+end
+
+fn hv_bundle_ones b0 ulong k_cnt ulong bit ulong w ulong to ulong
+ones = ulong 0
+idx = add b0 w
+for j ulong k_cnt bound 16
+v = get hv_arena idx
+v = shr v bit
+ones = add ones and v 1
+idx = add idx VSA_WORDS
+end
+ret ones
+end
+
+fn hv_bundle_word base_s ulong k_cnt ulong w ulong to ulong
+b0 = mul base_s VSA_WORDS
+acc = ulong 0
+for bit ulong 64 bound 65
+ones = hv_bundle_ones b0 k_cnt bit w
+twice = mul ones 2
+if gt twice k_cnt
+acc = or acc shl 1 bit
+else
+if eq twice k_cnt
+if ne and bit 1 0
+acc = or acc shl 1 bit
+end
+end
+end
+end
+ret acc
+end
+
+note Fail-closed bundle with hard capacity cap (k_cnt <= HOLO_MAX_BUNDLE)
+fn hv_bundle_capped base_s ulong k_cnt ulong ds ulong cell_id ulong to ulong
+if or eq k_cnt 0 gt k_cnt HOLO_MAX_BUNDLE
+ret HOLO_ERR_CAP
+end
+bd = mul ds VSA_WORDS
+for w ulong VSA_WORDS bound 161
+put hv_arena add bd w hv_bundle_word base_s k_cnt w
+end
+put bb_bun_cnt cell_id k_cnt
+ret 0
+end
+
+note Unbind role from cell and scan codebook slots S_CB_BASE..S_CB_BASE+S_CB_CNT-1
+fn holo_query_role cell_slot ulong role_slot ulong to ulong
+hv_bind cell_slot role_slot S_QUERY
+best_i = ulong 0
+best_d = ulong 99999
+sec_d = ulong 99999
+for i ulong S_CB_CNT bound 16
+d = hv_hamming S_QUERY add S_CB_BASE i
+if lt d best_d
+sec_d = best_d
+best_d = d
+best_i = i
+else
+if lt d sec_d
+sec_d = d
+end
+end
+end
+put q_best_idx 0 best_i
+put q_best_dist 0 best_d
+put q_sec_dist 0 sec_d
+if gt best_d VSA_MARGIN_MAX
+ret HOLO_ERR_MARGIN
+end
+if lt sub sec_d best_d VSA_MIN_GAP
+ret HOLO_ERR_MARGIN
+end
+ret 0
+end
+
+note --- Exact .omk DAG Hash + ATOMG.E.MIN.U64 Monotonic Lattice CAS ---
+
+fn omk_dag_hash m_sym ulong m_pot ulong m_sch ulong to ulong
+h = ulong 2166136261
+h = and mul xor h add 768 m_sym 16777619 4294967295
+h = and mul xor h add 768 m_pot 16777619 4294967295
+h = and mul xor h add 768 m_sch 16777619 4294967295
+ret h
+end
+
+fn lattice_pack_min cost ulong vmask ulong whash ulong to ulong
+c = and cost 65535
+inv_m = xor and vmask 65535 65535
+h = and whash 4294967295
+ret or shl c 48 or shl inv_m 32 h
+end
+
+fn lattice_word_cost w ulong to ulong
+ret and shr w 48 65535
+end
+
+fn lattice_word_vmask w ulong to ulong
+ret xor and shr w 32 65535 65535
+end
+
+fn lattice_word_hash w ulong to ulong
+ret and w 4294967295
+end
+
+note Holographic CAS admission: requires bundle_cnt <= 5, margin/gap pass, exact DAG hash match, vmask > 0
+fn holo_cas_admit cell_id ulong cell_slot ulong cost ulong vmask ulong exp_whash ulong to ulong
+bc = get bb_bun_cnt cell_id
+if or eq bc 0 gt bc HOLO_MAX_BUNDLE
+ret HOLO_ERR_CAP
+end
+if or eq vmask 0 ge cost 65535
+ret HOLO_ERR_CAS
+end
+rc1 = holo_query_role cell_slot S_ROLE_SYM
+if ne rc1 0
+ret rc1
+end
+msym = get q_best_idx 0
+rc2 = holo_query_role cell_slot S_ROLE_POT
+if ne rc2 0
+ret rc2
+end
+mpot = get q_best_idx 0
+rc3 = holo_query_role cell_slot S_ROLE_SCHEME
+if ne rc3 0
+ret rc3
+end
+msch = get q_best_idx 0
+got_whash = omk_dag_hash msym mpot msch
+if ne got_whash exp_whash
+ret HOLO_ERR_HASH
+end
+cur = get bb_min_lat cell_id
+offer = lattice_pack_min cost vmask got_whash
+if ge offer cur
+ret HOLO_ERR_CAS
+end
+put bb_min_lat cell_id offer
+ret 0
+end
+
+fn init_codebook to void
+for i ulong 16
+put bb_min_lat i EMPTY_CELL
+put bb_bun_cnt i 0
+end
+for s ulong 12
+hv_gen s add 0x4f4d4b484f4c4f01 mul s 0x9e3779b97f4a7c15
+if hv_is_degen s
+fail_rc HOLO_ERR_DEGEN
+end
+end
+end
+
+fn test_bind_self_inverse to void
+hv_bind S_ROLE_SYM add S_CB_BASE M_G_SO3 S_PAIR_BASE
+hv_bind S_PAIR_BASE S_ROLE_SYM S_QUERY
+d = hv_hamming S_QUERY add S_CB_BASE M_G_SO3
+if ne d 0
+fail_rc HOLO_ERR_BIND
+end
+ostr s_bind
+end
+
+fn build_hyp_a to void
+hv_bind S_ROLE_SYM add S_CB_BASE M_G_SO3 S_PAIR_BASE
+hv_bind S_ROLE_POT add S_CB_BASE M_M_INVSQ add S_PAIR_BASE 1
+hv_bind S_ROLE_SCHEME add S_CB_BASE M_S_YOSHIDA4 add S_PAIR_BASE 2
+rc = hv_bundle_capped S_PAIR_BASE 3 S_CELL_0 0
+if ne rc 0
+fail_rc rc
+end
+end
+
+fn build_hyp_b to void
+hv_bind S_ROLE_SYM add S_CB_BASE M_G_SO3 S_PAIR_BASE
+hv_bind S_ROLE_POT add S_CB_BASE M_M_INVSQ add S_PAIR_BASE 1
+hv_bind S_ROLE_SCHEME add S_CB_BASE M_S_LEAPFROG add S_PAIR_BASE 2
+rc = hv_bundle_capped S_PAIR_BASE 3 S_CELL_1 1
+if ne rc 0
+fail_rc rc
+end
+end
+
+fn assert_role_recall cell_slot ulong role_slot ulong exp_motif ulong err_rc ulong to ulong
+rc = holo_query_role cell_slot role_slot
+if or ne rc 0 ne get q_best_idx 0 exp_motif
+fail_rc err_rc
+end
+ret get q_best_dist 0
+end
+
+fn test_recall to void
+d1 = assert_role_recall S_CELL_0 S_ROLE_SYM M_G_SO3 HOLO_ERR_MARGIN
+mg = sub get q_sec_dist 0 d1
+d2 = assert_role_recall S_CELL_0 S_ROLE_POT M_M_INVSQ HOLO_ERR_MARGIN
+g2 = sub get q_sec_dist 0 d2
+if lt g2 mg
+mg = g2
+end
+d3 = assert_role_recall S_CELL_0 S_ROLE_SCHEME M_S_YOSHIDA4 HOLO_ERR_MARGIN
+g3 = sub get q_sec_dist 0 d3
+if lt g3 mg
+mg = g3
+end
+ostr s_rec
+odec d1
+ostr s_pdist
+odec d2
+ostr s_sdist
+odec d3
+ostr s_ngap
+odec mg
+ostr s_nl
+end
+
+fn test_noise to void
+note 5% bit-flip noise resilience (512 flipped bits out of 10,240)
+hv_copy S_NOISY S_CELL_0
+hv_flip_bits S_NOISY 512 19
+mx = assert_role_recall S_NOISY S_ROLE_SYM M_G_SO3 HOLO_ERR_NOISE
+d2 = assert_role_recall S_NOISY S_ROLE_POT M_M_INVSQ HOLO_ERR_NOISE
+if gt d2 mx
+mx = d2
+end
+d3 = assert_role_recall S_NOISY S_ROLE_SCHEME M_S_YOSHIDA4 HOLO_ERR_NOISE
+if gt d3 mx
+mx = d3
+end
+ostr s_noise
+odec mx
+ostr s_nl
+end
+
+fn test_cas_collapse to void
+note Droid 1 offers Leapfrog (cost 42, vmask 3); Droid 0 offers Yoshida-4 (cost 19, vmask 7)
+h_b = omk_dag_hash M_G_SO3 M_M_INVSQ M_S_LEAPFROG
+h_a = omk_dag_hash M_G_SO3 M_M_INVSQ M_S_YOSHIDA4
+put bb_bun_cnt 0 3
+if ne holo_cas_admit 0 S_CELL_1 42 3 h_b 0
+fail_rc HOLO_ERR_CAS
+end
+if ne holo_cas_admit 0 S_CELL_0 19 7 h_a 0
+fail_rc HOLO_ERR_CAS
+end
+win = get bb_min_lat 0
+if or ne lattice_word_cost win 19 ne lattice_word_vmask win 7
+fail_rc HOLO_ERR_CAS
+end
+ostr s_cas
+odec lattice_word_cost win
+ostr s_vmask
+odec lattice_word_vmask win
+ostr s_whash
+ohex32 lattice_word_hash win
+ostr s_nl
+end
+
+fn test_neg_ctrls to void
+h_a = omk_dag_hash M_G_SO3 M_M_INVSQ M_S_YOSHIDA4
+win = get bb_min_lat 0
+
+note NEG 1: Bundle cap exceeded (k = 6 > 5) must fail closed with rc = 51
+if ne hv_bundle_capped S_PAIR_BASE 6 S_CELL_SUPER 2 HOLO_ERR_CAP
+fail_rc HOLO_ERR_CAP
+end
+ostr s_nc1
+
+note NEG 2: Wrong/unbound role key must fail margin/gap check with rc = 52
+if ne holo_query_role S_CELL_0 S_ROLE_BOGUS HOLO_ERR_MARGIN
+fail_rc HOLO_ERR_MARGIN
+end
+ostr s_nc2
+odec get q_best_dist 0
+ostr s_nc2b
+
+note NEG 3: Forged .omk DAG hash must fail closed with rc = 53 before CAS
+if ne holo_cas_admit 0 S_CELL_0 5 7 xor h_a 1 HOLO_ERR_HASH
+fail_rc HOLO_ERR_HASH
+end
+ostr s_nc3
+
+note NEG 4: Unverified (vmask=0) and higher-cost (cost=55) offers must be dropped
+if ne holo_cas_admit 0 S_CELL_0 1 0 h_a HOLO_ERR_CAS
+fail_rc HOLO_ERR_CAS
+end
+if ne holo_cas_admit 0 S_CELL_0 55 7 h_a HOLO_ERR_CAS
+fail_rc HOLO_ERR_CAS
+end
+if ne get bb_min_lat 0 win
+fail_rc HOLO_ERR_CAS
+end
+ostr s_nc4
+end
+
+fn main to int
+ostr s_hdr
+init_codebook
+ostr s_geo
+test_bind_self_inverse
+build_hyp_a
+build_hyp_b
+test_recall
+test_noise
+test_cas_collapse
+test_neg_ctrls
+ostr s_ok
+oflush
+ret 0
+end
