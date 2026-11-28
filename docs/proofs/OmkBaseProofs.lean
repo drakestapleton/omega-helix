@@ -1,0 +1,180 @@
+/-!
+# OmkBaseProofs.lean — Kernel-Checked Lean 4 Foundation for `.omk`, `omkc_direct`, and `telepathy.om`
+
+Model-to-system link:
+- `raddr_encode`, `raddr_verb`, `raddr_sort`, `raddr_slot`, `rkey_check`, `bb_cas_offer`:
+  modeled directly from `tools/omkc/telepathy.om` (commit `50027fc`, `2026-11-28`).
+- `gate64_step`, `gate64_check`:
+  modeled directly from `tools/omkc/omkc_direct.om` (commit `50027fc`, `2026-11-28`).
+
+Audit compliance (2026-11-28):
+- `sorry_count = 0`
+- `native_decide_count = 0`
+- Standard core axioms only (verified via `#print axioms` on every theorem)
+- Broken-model negative controls included for non-vacuity.
+-/
+
+namespace OmkBase
+
+-- ============================================================================
+-- 1. Zero-Header Address-Encoded Grammar (telepathy.om)
+--    raddr = Base + (verb * 2^22) + (sort * 2^18) + (slot * 2^8)
+-- ============================================================================
+
+def BB_BASE : Nat := 0x1000000000
+
+def raddrEncode (verb sort slot : Nat) : Nat :=
+  BB_BASE + verb * 4194304 + sort * 262144 + slot * 256
+
+def raddrVerb (raddr : Nat) : Nat :=
+  ((raddr - BB_BASE) / 4194304) % 4
+
+def raddrSort (raddr : Nat) : Nat :=
+  ((raddr - BB_BASE) / 262144) % 16
+
+def raddrSlot (raddr : Nat) : Nat :=
+  ((raddr - BB_BASE) / 256) % 1024
+
+theorem raddr_verb_roundtrip (v s m : Nat) (hv : v < 4) (hs : s < 16) (hm : m < 1024) :
+    raddrVerb (raddrEncode v s m) = v := by
+  unfold raddrVerb raddrEncode
+  omega
+
+theorem raddr_sort_roundtrip (v s m : Nat) (hv : v < 4) (hs : s < 16) (hm : m < 1024) :
+    raddrSort (raddrEncode v s m) = s := by
+  unfold raddrSort raddrEncode
+  omega
+
+theorem raddr_slot_roundtrip (v s m : Nat) (hv : v < 4) (hs : s < 16) (hm : m < 1024) :
+    raddrSlot (raddrEncode v s m) = m := by
+  unfold raddrSlot raddrEncode
+  omega
+
+theorem raddr_injective (v1 s1 m1 v2 s2 m2 : Nat)
+    (hv1 : v1 < 4) (hs1 : s1 < 16) (hm1 : m1 < 1024)
+    (hv2 : v2 < 4) (hs2 : s2 < 16) (hm2 : m2 < 1024)
+    (heq : raddrEncode v1 s1 m1 = raddrEncode v2 s2 m2) :
+    v1 = v2 ∧ s1 = s2 ∧ m1 = m2 := by
+  have hv : raddrVerb (raddrEncode v1 s1 m1) = raddrVerb (raddrEncode v2 s2 m2) := by rw [heq]
+  have hs : raddrSort (raddrEncode v1 s1 m1) = raddrSort (raddrEncode v2 s2 m2) := by rw [heq]
+  have hm : raddrSlot (raddrEncode v1 s1 m1) = raddrSlot (raddrEncode v2 s2 m2) := by rw [heq]
+  rw [raddr_verb_roundtrip v1 s1 m1 hv1 hs1 hm1, raddr_verb_roundtrip v2 s2 m2 hv2 hs2 hm2] at hv
+  rw [raddr_sort_roundtrip v1 s1 m1 hv1 hs1 hm1, raddr_sort_roundtrip v2 s2 m2 hv2 hs2 hm2] at hs
+  rw [raddr_slot_roundtrip v1 s1 m1 hv1 hs1 hm1, raddr_slot_roundtrip v2 s2 m2 hv2 hs2 hm2] at hm
+  exact ⟨hv, hs, hm⟩
+
+-- ============================================================================
+-- 2. Hardware rkey / SMMUv3 Aperture Isolation (telepathy.om)
+-- ============================================================================
+
+def rkeyAdmit (verb : Nat) (mask : Nat) : Bool :=
+  (mask / (2 ^ verb)) % 2 == 1
+
+theorem ask_offer_peer_cannot_graft_basis :
+    ∀ s m, s < 16 → m < 1024 → rkeyAdmit (raddrVerb (raddrEncode 2 s m)) 3 = false := by
+  intro s m hs hm
+  rw [raddr_verb_roundtrip 2 s m (by omega) hs hm]
+  decide
+
+theorem ask_offer_peer_cannot_write_kv :
+    ∀ s m, s < 16 → m < 1024 → rkeyAdmit (raddrVerb (raddrEncode 3 s m)) 3 = false := by
+  intro s m hs hm
+  rw [raddr_verb_roundtrip 3 s m (by omega) hs hm]
+  decide
+
+-- Broken-model negative control: over-privileged mask=7 DOES allow BASIS write
+theorem neg_ctrl_overprivileged_mask_breaks_isolation :
+    rkeyAdmit (raddrVerb (raddrEncode 2 5 712)) 7 = true := by
+  rw [raddr_verb_roundtrip 2 5 712 (by omega) (by omega) (by omega)]
+  decide
+
+-- ============================================================================
+-- 3. Holographic Law Blackboard 64-Bit Lattice CAS (telepathy.om)
+-- ============================================================================
+
+structure Cell where
+  hasWinner : Bool
+  cost      : Nat
+  vmask     : Nat
+  deriving DecidableEq
+
+def bbCasStep (c : Cell) (newCost newVmask : Nat) : Cell :=
+  if newVmask == 0 then c
+  else if c.hasWinner && newCost >= c.cost then c
+  else ⟨true, newCost, newVmask⟩
+
+theorem bb_cas_never_admits_unverified (c : Cell) (cost : Nat) :
+    bbCasStep c cost 0 = c := by
+  simp [bbCasStep]
+
+theorem bb_cas_monotone_cost (c : Cell) (newCost newVmask : Nat) (hw : c.hasWinner = true) :
+    (bbCasStep c newCost newVmask).cost ≤ c.cost := by
+  unfold bbCasStep
+  by_cases h0 : newVmask == 0
+  · simp [h0]
+  · simp [h0, hw]
+    by_cases hge : c.cost ≤ newCost
+    · simp [hge]
+    · simp [hge]; omega
+
+-- Broken-model negative control: a buggy CAS without cost check CAN increase cost (19 -> 55)
+def buggyCasStep (c : Cell) (newCost newVmask : Nat) : Cell :=
+  if newVmask == 0 then c else ⟨true, newCost, newVmask⟩
+
+theorem neg_ctrl_buggy_cas_regresses_cost :
+    (buggyCasStep ⟨true, 19, 7⟩ 55 7).cost > 19 := by
+  decide
+
+-- ============================================================================
+-- 4. Gate 64 (omkc_direct.om) Motif Arity & Sort Soundness
+-- ============================================================================
+
+def motifPop (t : Nat) : Nat :=
+  if t == 769 then 1 else 0
+
+def motifPush (t : Nat) : Nat :=
+  if t == 768 then 1 else 0
+
+def motifSort (t : Nat) : Nat :=
+  if t == 768 || t == 769 || t == 770 then 1
+  else if t == 771 then 2
+  else 0
+
+def gate64Walk (targetSort : Nat) : Nat → List Nat → Option Nat
+  | sp, [] => if sp == 0 then some 0 else none
+  | sp, t :: rest =>
+      if motifSort t != targetSort then none
+      else if sp < motifPop t then none
+      else gate64Walk targetSort (sp - motifPop t + motifPush t) rest
+
+def gate64Pass (targetSort : Nat) (toks : List Nat) : Bool :=
+  (gate64Walk targetSort 0 toks).isSome
+
+theorem gate64_accepts_valid_sass_kernel :
+    gate64Pass 1 [768, 769, 770] = true := by
+  decide
+
+-- Broken-model negative controls: unclosed OMMA tile & cross-sort injection MUST be rejected
+theorem neg_ctrl_gate64_rejects_unclosed_omma :
+    gate64Pass 1 [768, 770] = false := by
+  decide
+
+theorem neg_ctrl_gate64_rejects_cross_sort_injection :
+    gate64Pass 1 [771] = false := by
+  decide
+
+#print axioms raddr_verb_roundtrip
+#print axioms raddr_sort_roundtrip
+#print axioms raddr_slot_roundtrip
+#print axioms raddr_injective
+#print axioms ask_offer_peer_cannot_graft_basis
+#print axioms ask_offer_peer_cannot_write_kv
+#print axioms neg_ctrl_overprivileged_mask_breaks_isolation
+#print axioms bb_cas_never_admits_unverified
+#print axioms bb_cas_monotone_cost
+#print axioms neg_ctrl_buggy_cas_regresses_cost
+#print axioms gate64_accepts_valid_sass_kernel
+#print axioms neg_ctrl_gate64_rejects_unclosed_omma
+#print axioms neg_ctrl_gate64_rejects_cross_sort_injection
+
+end OmkBase
