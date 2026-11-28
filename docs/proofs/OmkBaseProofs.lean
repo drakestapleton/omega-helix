@@ -304,6 +304,75 @@ theorem neg_ctrl_uncapped_holo_admits_noise :
     latticeWordCost (holoCasOffer (latticePackMin 19 7 42) 9 4900 5000 42 42 5 7) = 19 := by
   decide
 
+-- ============================================================================
+-- 7. Level-4 E-Graph Equational Quotienting (omkc_egraph.om / EGP3)
+--    64-bit wrapping AST semantics + FMA/commutativity/annihilation/pow2-shift
+--    quotienting + SEMANTIC_ID congruence + unsound-rewrite negative controls.
+-- ============================================================================
+
+inductive EgExpr where
+  | const (v : BitVec 64)
+  | ssa   (id : Nat)
+  | add   (a b : EgExpr)
+  | sub   (a b : EgExpr)
+  | mul   (a b : EgExpr)
+  | fma   (a b c : EgExpr)
+  | shl   (a s : EgExpr)
+  | bxor  (a b : EgExpr)
+  deriving DecidableEq
+
+def egEval (env : Nat → BitVec 64) : EgExpr → BitVec 64
+  | .const v   => v
+  | .ssa id    => env id
+  | .add a b   => egEval env a + egEval env b
+  | .sub a b   => egEval env a - egEval env b
+  | .mul a b   => egEval env a * egEval env b
+  | .fma a b c => (egEval env a * egEval env b) + egEval env c
+  | .shl a s   => egEval env a <<< ((egEval env s).toNat % 64)
+  | .bxor a b  => egEval env a ^^^ egEval env b
+
+theorem eg_fma_comm_quotient_sound (env : Nat → BitVec 64) (a b c : EgExpr) :
+    egEval env (.add (.mul a b) c) = egEval env (.fma a b c) ∧
+    egEval env (.add c (.mul b a)) = egEval env (.fma a b c) := by
+  constructor
+  · rfl
+  · simp [egEval, BitVec.add_comm, BitVec.mul_comm]
+
+theorem eg_add_zero_mul_one_sound (env : Nat → BitVec 64) (x : EgExpr) :
+    egEval env (.add (.mul x (.const 1#64)) (.const 0#64)) = egEval env x := by
+  simp [egEval]
+
+theorem eg_sub_self_xor_self_sound (env : Nat → BitVec 64) (x : EgExpr) :
+    egEval env (.sub x x) = 0#64 ∧ egEval env (.bxor x x) = 0#64 := by
+  simp [egEval]
+
+theorem eg_mul_pow2_shl_sound (env : Nat → BitVec 64) (x : EgExpr) (k : Nat) (hk : k < 64) :
+    egEval env (.mul x (.const ((1#64) <<< k))) =
+      egEval env (.shl x (.const (BitVec.ofNat 64 k))) := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [egEval, BitVec.toNat_mul, BitVec.toNat_shiftLeft, BitVec.toNat_ofNat,
+    Nat.shiftLeft_eq]
+  have hk_lt : k < 2 ^ 64 := by omega
+  have h1_lt : 1 < 2 ^ 64 := by omega
+  rw [Nat.mod_eq_of_lt hk_lt, Nat.mod_eq_of_lt hk, Nat.mod_eq_of_lt h1_lt, Nat.one_mul]
+  rw [Nat.mul_mod, Nat.mod_mod, ← Nat.mul_mod]
+
+theorem eg_semantic_id_congruent (semId : EgExpr → Nat) (norm : EgExpr → EgExpr)
+    (e1 e2 : EgExpr) (hnorm : norm e1 = norm e2) :
+    semId (norm e1) = semId (norm e2) := by
+  rw [hnorm]
+
+-- Broken-model negative control: unsound add->mul and mul(x,3)->shl(x,1) are refuted on concrete env
+def witnessEnv : Nat → BitVec 64
+  | 0 => 5#64
+  | 1 => 7#64
+  | _ => 0#64
+
+theorem neg_ctrl_unsound_eg_rewrites_refuted :
+    egEval witnessEnv (.add (.ssa 0) (.ssa 1)) ≠ egEval witnessEnv (.mul (.ssa 0) (.ssa 1)) ∧
+    egEval witnessEnv (.mul (.ssa 0) (.const 3#64)) ≠ egEval witnessEnv (.shl (.ssa 0) (.const 1#64)) := by
+  decide
+
 #print axioms raddr_verb_roundtrip
 #print axioms raddr_sort_roundtrip
 #print axioms raddr_slot_roundtrip
@@ -330,5 +399,11 @@ theorem neg_ctrl_uncapped_holo_admits_noise :
 #print axioms holo_cas_rejects_forged_hash
 #print axioms holo_cas_monotone_cost
 #print axioms neg_ctrl_uncapped_holo_admits_noise
+#print axioms eg_fma_comm_quotient_sound
+#print axioms eg_add_zero_mul_one_sound
+#print axioms eg_sub_self_xor_self_sound
+#print axioms eg_mul_pow2_shl_sound
+#print axioms eg_semantic_id_congruent
+#print axioms neg_ctrl_unsound_eg_rewrites_refuted
 
 end OmkBase
