@@ -10,14 +10,14 @@ note   omkc verify <in.bin>    <in.omk>                  -- verify bit-exact rou
 note   omkc frame  <in.omk>    <out.omkp>                -- wrap OMK01 into 24B OMKP droid RDMA wire frame (ASK)
 note   omkc gate   <basis.omk> <in.omkp>                 -- O(1) ingress firewall: magic, verb, basis_hash, 10-bit tokens
 
-const OMK_MAX_IN   ulong 262144
+const OMK_MAX_IN   ulong 1048576
 const OMK_MAX_MOT  ulong 512
 const OMK_MIN_FREQ ulong 3
 
-global inbuf   uchar 262144
-global outbuf  uchar 262144
-global seq_a   ushort 262144
-global seq_b   ushort 262144
+global inbuf   uchar 1048576
+global outbuf  uchar 1048576
+global seq_a   ushort 1048576
+global seq_b   ushort 1048576
 global mot_a   ushort 512
 global mot_b   ushort 512
 global pcnt    uint 1048576
@@ -243,7 +243,7 @@ if lt cur_n 2
 ret 0
 end
 lim = sub cur_n 1
-for i ulong lim bound 262144
+for i ulong lim bound 1048576
 a = ulong get seq_a i
 b = ulong get seq_a add i 1
 if and ne a 0 ne b 0
@@ -270,7 +270,7 @@ end
 fn omk_apply_pair cur_n ulong pa ulong pb ulong tid ushort to ulong
 out_n = ulong 0
 i = ulong 0
-while lt i cur_n bound 262144
+while lt i cur_n bound 1048576
 matched = ulong 0
 if lt add i 1 cur_n
 a = ulong get seq_a i
@@ -289,7 +289,7 @@ out_n = add out_n 1
 i = add i 1
 end
 end
-for j ulong out_n bound 262144
+for j ulong out_n bound 1048576
 put seq_a j get seq_b j
 end
 ret out_n
@@ -299,7 +299,7 @@ fn omk_emit_stream pos_in ulong cur_n ulong to ulong
 pos = pos_in
 bits = ulong 0
 nb = ulong 0
-for i ulong cur_n bound 262144
+for i ulong cur_n bound 1048576
 t = and ulong get seq_a i 1023
 bits = or bits shl t nb
 nb = add nb 10
@@ -318,7 +318,7 @@ ret pos
 end
 
 fn omk_pack_mem in_n ulong to ulong
-for i ulong in_n bound 262144
+for i ulong in_n bound 1048576
 put seq_a i ushort get inbuf i
 end
 cur_n = in_n
@@ -448,7 +448,7 @@ pi = get gstate 2
 bits = ulong 0
 nb = ulong 0
 out_n = ulong 0
-for i ulong nt bound 262144
+for i ulong nt bound 1048576
 while lt nb 10 bound 4
 if ge pi in_n
 ret neg long 5
@@ -623,7 +623,7 @@ orig_n = rd_file 2 true
 if le orig_n 0
 ret 70
 end
-for i ulong ulong orig_n bound 262144
+for i ulong ulong orig_n bound 1048576
 put seq_b i ushort get outbuf i
 end
 omk_n = rd_file 3 false
@@ -636,7 +636,7 @@ ostr s_vf1
 oflush
 ret 61
 end
-for i ulong ulong orig_n bound 262144
+for i ulong ulong orig_n bound 1048576
 if ne ushort get outbuf i get seq_b i
 ostr s_vf1
 oflush
