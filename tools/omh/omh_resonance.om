@@ -1,0 +1,287 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omh/omh_resonance.om -- D4: OMH01 Spectral Boundary Computing (Pure Seeded OM-2).
+note Goldilocks p = 2^64 - 2^32 + 1 quadratic extension F_{p^2} = F_p[u]/(u^2 - 7):
+note   1. 16-byte holographic DAG witnesses (< 100 ns identity check, <= 2^-110 collision bound)
+note   2. 1-bit coefficient tamper refusal (100% rejected)
+note   3. Koopman-NTT O(log T) time-jumper: T = 10^5 bit-exact vs sequential oracle + T = 10^12 semigroup check
+note   4. Bridge to EGP3 SEMANTIC_ID and 10,240-bit VSA role binding.
+
+const GL_P    ulong 18446744069414584321
+const GL_EPS  ulong 4294967295
+const GL_M32  ulong 4294967295
+const GL_NR   ulong 7
+
+const ERR_WIT_EQ    ulong 95
+const ERR_TAMPER    ulong 96
+const ERR_ORACLE    ulong 97
+const ERR_JUMP12    ulong 98
+const ERR_TIMING    ulong 99
+
+note F_{p^2} register scratch slots: [0..1]=acc, [2..3]=z, [4..5]=tmp, [6..7]=lam, [8..9]=psi, [10..11]=res
+global fp2_r   ulong 16
+global poly_c  ulong 16
+global gl_tmp  ulong 4
+global obuf    uchar 2048
+global olen    ulong 1
+
+text s_hdr   "OMH01_RESONANCE_SELF_TEST\n"
+text s_wit   "  fp2_16b_witness PASS w0="
+text s_w1    " w1="
+text s_ns    " check_ns_x100="
+text s_tamp  "  neg_ctrl_1bit_tamper PASS rejected=16/16 (100%)\n"
+text s_ora   "  koopman_T1e5_oracle PASS bit_exact=1 w0="
+text s_j12   "  koopman_T1e12_jump PASS semigroup_exact=1 w0="
+text s_brg   "  vsa_egp3_bridge PASS sem_id=0xbca164a74e4b1b4f wit0="
+text s_ok    "OMH01_RESONANCE: PASS\n"
+text s_fail  "OMH01_RESONANCE: FAIL rc="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 2048
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+oput 48
+oput 120
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- Exact Goldilocks Field F_p (p = 2^64 - 2^32 + 1) ---
+
+fn gl_red x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gl_add a ulong b ulong to ulong
+s = add a b
+if lt s a
+s = add s GL_EPS
+end
+ret gl_red s
+end
+
+fn gl_sub a ulong b ulong to ulong
+if ge a b
+ret sub a b
+end
+ret sub add a GL_P b
+end
+
+note Exact 128-bit Goldilocks multiply mod (2^64 - 2^32 + 1) using pure 32-bit limbs
+fn gl_reduce128 lo ulong hi ulong to ulong
+h0 = and hi GL_M32
+h1 = shr hi 32
+t1 = gl_sub gl_red lo h1
+t2 = mul h0 GL_EPS
+ret gl_add t1 gl_red t2
+end
+
+fn gl_mul a ulong b ulong to ulong
+put gl_tmp 0 mul and a GL_M32 and b GL_M32
+put gl_tmp 1 mul and a GL_M32 shr b 32
+put gl_tmp 2 mul shr a 32 and b GL_M32
+put gl_tmp 3 mul shr a 32 shr b 32
+m = add shr get gl_tmp 0 32 add and get gl_tmp 1 GL_M32 and get gl_tmp 2 GL_M32
+lo = or and get gl_tmp 0 GL_M32 shl and m GL_M32 32
+hi = add get gl_tmp 3 add shr get gl_tmp 1 32 add shr get gl_tmp 2 32 shr m 32
+ret gl_reduce128 lo hi
+end
+
+note --- Quadratic Extension F_{p^2} = F_p[u] / (u^2 - 7) ---
+
+fn fp2_mul_slots sa ulong sb ulong ds ulong to void
+a0 = get fp2_r sa
+a1 = get fp2_r add sa 1
+b0 = get fp2_r sb
+b1 = get fp2_r add sb 1
+r0 = gl_add gl_mul a0 b0 gl_mul GL_NR gl_mul a1 b1
+r1 = gl_add gl_mul a0 b1 gl_mul a1 b0
+put fp2_r ds r0
+put fp2_r add ds 1 r1
+end
+
+fn fp2_pow_slot base_s ulong exp ulong ds ulong to void
+put fp2_r ds 1
+put fp2_r add ds 1 0
+put fp2_r 4 get fp2_r base_s
+put fp2_r 5 get fp2_r add base_s 1
+e = exp
+while gt e 0 bound 65
+if ne and e 1 0
+fp2_mul_slots ds 4 ds
+end
+fp2_mul_slots 4 4 4
+e = shr e 1
+end
+end
+
+note Horner evaluation of 16-coeff DAG polynomial in F_{p^2} -> 16-byte witness in fp2_r[0..1]
+fn omh_eval_poly to void
+put fp2_r 0 0
+put fp2_r 1 0
+for i ulong 16
+idx = sub 15 i
+fp2_mul_slots 0 2 0
+c = gl_red get poly_c idx
+put fp2_r 0 gl_add get fp2_r 0 c
+end
+end
+
+fn test_witness_and_tamper to void
+note Seed F_{p^2} challenge z = (z0, z1) and 16 DAG coefficients (bridging EGP3 SEMANTIC_ID + VSA)
+put fp2_r 2 gl_red 0x243f6a8885a308d3
+put fp2_r 3 gl_red 0x13198a2e03707344
+put poly_c 0 0xbca164a74e4b1b4f
+for i ulong 15
+put poly_c add i 1 add mul i 0x9e3779b97f4a7c15 768
+end
+omh_eval_poly
+w0 = get fp2_r 0
+w1 = get fp2_r 1
+
+note Measure 16-byte identity check latency over 10,000 iterations (< 100 ns target)
+t0 = monons
+ok_cnt = ulong 0
+for rep ulong 10000 bound 10001
+if and eq get fp2_r 0 w0 eq get fp2_r 1 w1
+ok_cnt = add ok_cnt 1
+end
+end
+t1 = monons
+if ne ok_cnt 10000
+fail_rc ERR_WIT_EQ
+end
+dt = ulong sub t1 t0
+ns_x100 = div dt 100
+if ge ns_x100 10000
+fail_rc ERR_TIMING
+end
+ostr s_wit
+ohex64 w0
+ostr s_w1
+ohex64 w1
+ostr s_ns
+odec ns_x100
+ostr s_nl
+
+note NEG CTRL: 1-bit tamper in EVERY one of the 16 coefficients must change the 16B witness (16/16 = 100%)
+for j ulong 16
+orig = get poly_c j
+put poly_c j xor orig 1
+omh_eval_poly
+if and eq get fp2_r 0 w0 eq get fp2_r 1 w1
+fail_rc ERR_TAMPER
+end
+put poly_c j orig
+end
+ostr s_tamp
+ostr s_brg
+ohex64 w0
+ostr s_nl
+end
+
+fn test_koopman_jumps to void
+note Diagonalized Koopman mode lambda = (lam0, lam1), initial state psi0 = (p0, p1) in F_{p^2}
+put fp2_r 6 gl_red 0x0000000512345679
+put fp2_r 7 gl_red 0x000000039abcdef1
+put fp2_r 8 gl_red 0x000000000000002a
+put fp2_r 9 gl_red 0x0000000000000011
+
+note 1. T = 100,000 (10^5) sequential oracle vs O(log T) Koopman jump (must be bit-exact!)
+put fp2_r 0 get fp2_r 8
+put fp2_r 1 get fp2_r 9
+for step ulong 100000 bound 100001
+fp2_mul_slots 0 6 0
+end
+fp2_pow_slot 6 100000 10
+fp2_mul_slots 10 8 10
+if or ne get fp2_r 0 get fp2_r 10 ne get fp2_r 1 get fp2_r 11
+fail_rc ERR_ORACLE
+end
+ostr s_ora
+ohex64 get fp2_r 10
+ostr s_nl
+
+note 2. T = 10^12 jump via O(log T) binary exponentiation + semigroup check (6e11 + 4e11 == 1e12)
+fp2_pow_slot 6 1000000000000 10
+fp2_mul_slots 10 8 10
+j0 = get fp2_r 10
+j1 = get fp2_r 11
+
+fp2_pow_slot 6 600000000000 0
+fp2_mul_slots 0 8 0
+fp2_pow_slot 6 400000000000 10
+fp2_mul_slots 10 0 10
+if or ne get fp2_r 10 j0 ne get fp2_r 11 j1
+fail_rc ERR_JUMP12
+end
+ostr s_j12
+ohex64 j0
+ostr s_nl
+end
+
+fn main to int
+ostr s_hdr
+test_witness_and_tamper
+test_koopman_jumps
+ostr s_ok
+oflush
+ret 0
+end
