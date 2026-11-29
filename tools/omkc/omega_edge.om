@@ -1,0 +1,1253 @@
+target a64linux
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omkc/omega_edge.om -- Hardened v0.4.1 Raspberry Pi 5 OMKP + Poseidon2-OMH08 Edge Verifier Daemon.
+note 100% Pure Seeded OM-2 (`target a64linux`, zero C, zero libc, zero heap churn, bounded 2s socket deadlines).
+note Pinned to canonical Rung-4 `RUNG4_BASIS_HASH = 0x949e18774e11f38e` (Slots 768..783).
+note
+note Endpoints (for 192.168.1.192 / interplane.io ingress):
+note   - GET  /healthz (or /) : HTTP 200 JSON receipt with node id, version, basis_hash, accepted & dropped counters
+note   - POST /omkp           : O(1) 24-byte OMKP wire firewall + optional 32-byte Goldilocks Poseidon2-E2M1 seal:
+note       * Gate 61 (HTTP 400): truncated (<24B), oversized (>8192B), or bad "OMKP" magic
+note       * Gate 62 (HTTP 409): basis_hash != 0x949e18774e11f38e (SYNC_BASIS required)
+note       * Gate 63 (HTTP 400): verb > 4, nt == 0 or > 1023, payload length mismatch, or token outside 768..783
+note       * Gate 64 (HTTP 422): OMKP_ARITY_SORT_DROP (stack underflow, >5, unclosed != 0, or SASS/A64 sort mismatch)
+note       * Gate 85 (HTTP 403): 1-bit tamper in 32-byte Poseidon2-x^7 {1,2,3} circulant MDS OMH08 trailer (when flags&1)
+note
+note CLI Usage:
+note   ./omega_edge                       -- run full HTTP + Gates 61..64/85 self-test (prints OMEGA_EDGE_V041: PASS)
+note   ./omega_edge serve     <port>      -- bind 0.0.0.0:<port> (e.g. 8080 or 80) and run bounded non-blocking daemon
+note   ./omega_edge seal-demo <out.omkp>  -- write a valid 60-byte Poseidon2-sealed OMKP packet for curl/LAN smoke tests
+
+const RUNG4_BASIS_HASH  ulong 0x949e18774e11f38e
+const GL_P              ulong 18446744069414584321
+const GL_EPS            ulong 4294967295
+const GL_M32            ulong 4294967295
+
+const REQ_CAP           ulong 16384
+const RSP_CAP           ulong 2048
+const MAX_PKT_BYTES     ulong 8192
+const CONN_TIMEOUT_NS   ulong 2000000000
+
+const SORT_SASS         ulong 1
+const SORT_A64          ulong 2
+const SLOT_MIN          ulong 768
+const SLOT_MAX          ulong 783
+
+const TOK_OMMA_SP       ulong 768
+const TOK_STG_SYS       ulong 769
+const TOK_SASS_EXT      ulong 770
+const TOK_A64_INC       ulong 771
+const TOK_A64_GL_PROLOG ulong 772
+const TOK_A64_GL_ADD    ulong 773
+const TOK_A64_GL_SUB    ulong 774
+const TOK_A64_GL_MUL    ulong 775
+const TOK_A64_GL_SHL_RT ulong 776
+const TOK_SASS_GL_IMAD  ulong 777
+const TOK_PROM_MUL9     ulong 778
+const TOK_PROM_MUL7     ulong 779
+const TOK_PROM_EPS32    ulong 780
+const TOK_PROM_AXBX     ulong 781
+const TOK_A64_MM3_FP    ulong 782
+const TOK_A64_FP8_S15   ulong 783
+
+const CODE_OK           ulong 0
+const GATE_MAGIC_DROP   ulong 61
+const GATE_BASIS_DROP   ulong 62
+const GATE_TOKEN_DROP   ulong 63
+const GATE_ARITY_DROP   ulong 64
+const GATE_SEAL_DROP    ulong 85
+
+note Rung-4 Motif Metadata Tables (768..783)
+global m_pop            uchar 1024
+global m_push           uchar 1024
+global m_sort           uchar 1024
+
+note Zero-Allocation HTTP Request / Response & OMKP Buffers
+global req_buf          uchar 16384
+global rsp_buf          uchar 2048
+global rsp_len          ulong 1
+global pkt_buf          uchar 8192
+global addr_buf         uchar 16
+global one_buf          uchar 4
+global argb             uchar 512
+global obuf             uchar 1024
+global olen             ulong 1
+
+note Parsed HTTP & OMKP Metadata + Edge Telemetry Counters
+note   http_meta: [0]=method(1=GET,2=POST), [1]=route(1=healthz,2=omkp), [2]=hdr_end, [3]=content_len
+note   omkp_meta: [0]=verb, [1]=flags, [2]=nt, [3]=sort, [4]=sealed
+global http_meta        ulong 8
+global omkp_meta        ulong 8
+global stat_accepted    ulong 1
+global stat_dropped     ulong 1
+
+note Goldilocks Poseidon2 Width-8 Sponge State (sbox = x^7, native E2M1 {1,2,3} circulant MDS)
+global pos_state        ulong 8
+global pos_tmp          ulong 8
+global mul128_tmp       ulong 4
+global demo_toks        ulong 4
+
+text s_hdr      "OMEGA_EDGE_PI5_V041_SELF_TEST\n"
+text s_pin      "  basis_pin_check PASS rung4_basis_hash="
+text s_gates    "  gates_61_62_63_64_85_http PASS 61->400 62->409 63->400 64->422 85->403 404->404\n"
+text s_pos      "  http_omkp_and_poseidon2_seal PASS accepted="
+text s_posb     " dropped="
+text s_posc     " tag0="
+text s_ok       "OMEGA_EDGE_V041: PASS\n"
+text s_fail     "OMEGA_EDGE_V041: FAIL step="
+text s_listen   "OMEGA_EDGE_LISTEN port="
+text s_listenb  " basis_hash="
+text s_demo_ok  "OMEGA_EDGE_SEAL_DEMO PASS bytes="
+text s_nl       "\n"
+
+text c_serve    "serve"
+text c_demo     "seal-demo"
+text c_self     "--selftest"
+
+text m_get1     "GET /healthz "
+text m_get2     "GET / "
+text m_post     "POST /omkp "
+text h_clen     "content-length:"
+
+text r_200      "HTTP/1.1 200 OK\nContent-Type: application/json\nConnection: close\nContent-Length: "
+text r_400      "HTTP/1.1 400 Bad Request\nContent-Type: application/json\nConnection: close\nContent-Length: "
+text r_403      "HTTP/1.1 403 Forbidden\nContent-Type: application/json\nConnection: close\nContent-Length: "
+text r_404      "HTTP/1.1 404 Not Found\nContent-Type: application/json\nConnection: close\nContent-Length: "
+text r_409      "HTTP/1.1 409 Conflict\nContent-Type: application/json\nConnection: close\nContent-Length: "
+text r_422      "HTTP/1.1 422 Unprocessable Entity\nContent-Type: application/json\nConnection: close\nContent-Length: "
+text r_crlf2    "\n\n"
+
+text j_hlth1    "{\"status\":\"ok\",\"node\":\"omega-edge-pi5\",\"version\":\"v0.4.1\",\"basis_hash\":\"0x949e18774e11f38e\",\"accepted\":"
+text j_hlth2    ",\"dropped\":"
+text j_pass1    "{\"status\":\"pass\",\"code\":0,\"verb\":"
+text j_pass2    ",\"sort\":"
+text j_pass3    ",\"toks\":"
+text j_pass4    ",\"sealed\":"
+text j_pass5    ",\"accepted\":"
+text j_drop1    "{\"status\":\"drop\",\"code\":"
+text j_drop2    ",\"dropped\":"
+text j_404b     "{\"status\":\"not_found\",\"code\":404}\n"
+text j_end      "}\n"
+
+text t_req_hlth "GET /healthz HTTP/1.1\nHost: interplane.io\n\n"
+text t_req_404  "GET /unknown HTTP/1.1\nHost: interplane.io\n\n"
+text t_post_p1  "POST /omkp HTTP/1.1\nHost: 192.168.1.192\nContent-Length: "
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 1024
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+oput 48
+oput 120
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn arg_eq idx ulong s view uchar * to bool
+n = argread idx argb 0 511
+if lt n 0
+ret false
+end
+if ne ulong n len s
+ret false
+end
+for i ulong len s bound 64
+if ne get argb i get s i
+ret false
+end
+end
+ret true
+end
+
+fn arg_port idx ulong to ulong
+n = argread idx argb 0 63
+if le n 0
+ret 0
+end
+acc = ulong 0
+for i ulong ulong n bound 16
+c = ulong get argb i
+if or lt c 48 gt c 57
+ret 0
+end
+acc = add mul acc 10 sub c 48
+end
+ret acc
+end
+
+note ============================================================================
+note 1. Canonical Rung-4 Slot Table (768..783) & Basis Hash Pin Verification
+note ============================================================================
+
+fn set_slot slot ulong pop_n uchar push_n uchar sort_id uchar to void
+put m_pop slot pop_n
+put m_push slot push_n
+put m_sort slot sort_id
+end
+
+fn init_rung4_slots to void
+for i ulong 1024
+put m_pop i 0
+put m_push i 0
+put m_sort i 0
+end
+set_slot TOK_OMMA_SP       uchar 0 uchar 1 uchar SORT_SASS
+set_slot TOK_STG_SYS       uchar 1 uchar 0 uchar SORT_SASS
+set_slot TOK_SASS_EXT      uchar 0 uchar 0 uchar SORT_SASS
+set_slot TOK_A64_INC       uchar 0 uchar 0 uchar SORT_A64
+set_slot TOK_A64_GL_PROLOG uchar 0 uchar 2 uchar SORT_A64
+set_slot TOK_A64_GL_ADD    uchar 2 uchar 1 uchar SORT_A64
+set_slot TOK_A64_GL_SUB    uchar 2 uchar 1 uchar SORT_A64
+set_slot TOK_A64_GL_MUL    uchar 2 uchar 1 uchar SORT_A64
+set_slot TOK_A64_GL_SHL_RT uchar 1 uchar 0 uchar SORT_A64
+set_slot TOK_SASS_GL_IMAD  uchar 1 uchar 1 uchar SORT_SASS
+set_slot TOK_PROM_MUL9     uchar 1 uchar 1 uchar SORT_A64
+set_slot TOK_PROM_MUL7     uchar 1 uchar 1 uchar SORT_A64
+set_slot TOK_PROM_EPS32    uchar 1 uchar 1 uchar SORT_A64
+set_slot TOK_PROM_AXBX     uchar 2 uchar 1 uchar SORT_A64
+set_slot TOK_A64_MM3_FP    uchar 0 uchar 0 uchar SORT_A64
+set_slot TOK_A64_FP8_S15   uchar 0 uchar 0 uchar SORT_A64
+end
+
+fn compute_rung4_basis_hash to ulong
+h = ulong 14695981039346656037
+pr = ulong 1099511628211
+for k ulong 16
+s = add SLOT_MIN k
+h = mul xor h s pr
+h = mul xor h ulong get m_pop s pr
+h = mul xor h ulong get m_push s pr
+h = mul xor h ulong get m_sort s pr
+end
+ret h
+end
+
+note ============================================================================
+note 2. Exact Goldilocks Poseidon2 Width-8 Sponge (sbox = x^7, E2M1 {1,2,3} MDS)
+note ============================================================================
+
+fn u64_mul_lo_hi a ulong b ulong to void
+p00 = mul and a GL_M32 and b GL_M32
+p01 = mul and a GL_M32 shr b 32
+p10 = mul shr a 32 and b GL_M32
+p11 = mul shr a 32 shr b 32
+mid = add shr p00 32 add and p01 GL_M32 and p10 GL_M32
+put mul128_tmp 0 or and p00 GL_M32 shl and mid GL_M32 32
+put mul128_tmp 1 add p11 add shr p01 32 add shr p10 32 shr mid 32
+end
+
+fn gl_red x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gl_add a ulong b ulong to ulong
+s = add a b
+if lt s a
+s = add s GL_EPS
+end
+ret gl_red s
+end
+
+fn gl_sub a ulong b ulong to ulong
+if ge a b
+ret sub a b
+end
+ret sub add a GL_P b
+end
+
+fn gl_mul a ulong b ulong to ulong
+u64_mul_lo_hi a b
+lo = get mul128_tmp 0
+hi = get mul128_tmp 1
+h0 = and hi GL_M32
+h1 = shr hi 32
+t1 = gl_sub gl_red lo h1
+t2 = mul h0 GL_EPS
+ret gl_add t1 gl_red t2
+end
+
+fn gl_sbox7 x ulong to ulong
+x2 = gl_mul x x
+x3 = gl_mul x2 x
+x6 = gl_mul x3 x3
+ret gl_mul x6 x
+end
+
+fn gl_mul2 x ulong to ulong
+ret gl_add x x
+end
+
+fn gl_mul3 x ulong to ulong
+ret gl_add gl_add x x x
+end
+
+fn poseidon2_mds4 base ulong to void
+x0 = get pos_state add base 0
+x1 = get pos_state add base 1
+x2 = get pos_state add base 2
+x3 = get pos_state add base 3
+s01 = gl_add x0 x1
+s23 = gl_add x2 x3
+y0 = gl_add gl_mul2 x0 gl_mul3 x1
+y0 = gl_add y0 s23
+y1 = gl_add x0 gl_mul2 x1
+y1 = gl_add y1 gl_mul3 x2
+y1 = gl_add y1 x3
+y2 = gl_add gl_mul2 x2 gl_mul3 x3
+y2 = gl_add s01 y2
+y3 = gl_add gl_mul3 x0 x1
+y3 = gl_add y3 x2
+y3 = gl_add y3 gl_mul2 x3
+put pos_state add base 0 y0
+put pos_state add base 1 y1
+put pos_state add base 2 y2
+put pos_state add base 3 y3
+end
+
+fn poseidon2_perm8 to void
+for rnd ulong 8
+rc_base = mul add rnd 1 0x9e3779b97f4a7c15
+for i ulong 8
+rc = gl_red add rc_base mul add i 1 0x517cc1b727220a95
+v = gl_add get pos_state i rc
+put pos_state i gl_sbox7 v
+end
+poseidon2_mds4 0
+poseidon2_mds4 4
+for k ulong 4
+s = gl_add get pos_state k get pos_state add k 4
+put pos_tmp k gl_add get pos_state k s
+put pos_tmp add k 4 gl_add get pos_state add k 4 s
+end
+for i ulong 8
+put pos_state i get pos_tmp i
+end
+end
+end
+
+fn pkt_r16 off ulong to ulong
+b0 = ulong get pkt_buf off
+b1 = shl ulong get pkt_buf add off 1 8
+ret or b0 b1
+end
+
+fn pkt_r32 off ulong to ulong
+v = ulong 0
+for k ulong 4
+b = shl ulong get pkt_buf add off k mul k 8
+v = or v b
+end
+ret v
+end
+
+fn pkt_r64 off ulong to ulong
+v = ulong 0
+for k ulong 8
+b = shl ulong get pkt_buf add off k mul k 8
+v = or v b
+end
+ret v
+end
+
+fn pkt_w16 off ulong v ulong to void
+put pkt_buf off uchar and v 255
+put pkt_buf add off 1 uchar and shr v 8 255
+end
+
+fn pkt_w32 off ulong v ulong to void
+for k ulong 4
+put pkt_buf add off k uchar and shr v mul k 8 255
+end
+end
+
+fn pkt_w64 off ulong v ulong to void
+for k ulong 8
+put pkt_buf add off k uchar and shr v mul k 8 255
+end
+end
+
+fn compute_omkp_seal_tags body_end ulong w0 ulong w1 ulong to void
+note Computes 128-bit Goldilocks Poseidon2 tag (pos_state[0], pos_state[1]) over
+note   (basis_hash, header_meta, fnv64_tokens, w0, w1)
+fnv = ulong 14695981039346656037
+pr = ulong 1099511628211
+for i ulong body_end bound 8192
+fnv = mul xor fnv ulong get pkt_buf i pr
+end
+put pos_state 0 gl_red RUNG4_BASIS_HASH
+put pos_state 1 gl_red pkt_r64 0
+put pos_state 2 gl_red pkt_r64 16
+put pos_state 3 gl_red fnv
+put pos_state 4 gl_red w0
+put pos_state 5 gl_red w1
+put pos_state 6 0x243f6a8885a308d3
+put pos_state 7 0x13198a2e03707344
+poseidon2_perm8
+end
+
+note ============================================================================
+note 3. O(1) OMKP Wire Firewall (Gates 61..64) + Poseidon2 Seal Verifier (Gate 85)
+note ============================================================================
+
+fn verify_omkp_tokens nt ulong target_sort ulong to ulong
+pi = ulong 24
+bits = ulong 0
+nb = ulong 0
+sp = ulong 0
+for i ulong nt bound 1024
+while lt nb 10 bound 4
+b = shl ulong get pkt_buf pi nb
+bits = or bits b
+pi = add pi 1
+nb = add nb 8
+end
+tok = and bits 1023
+bits = shr bits 10
+nb = sub nb 10
+if or lt tok SLOT_MIN gt tok SLOT_MAX
+ret GATE_TOKEN_DROP
+end
+if ne ulong get m_sort tok target_sort
+ret GATE_ARITY_DROP
+end
+po = ulong get m_pop tok
+if lt sp po
+ret GATE_ARITY_DROP
+end
+sp = add sub sp po ulong get m_push tok
+if gt sp 5
+ret GATE_ARITY_DROP
+end
+end
+if ne sp 0
+ret GATE_ARITY_DROP
+end
+ret 0
+end
+
+fn verify_omkp_seal body_end ulong to ulong
+w0 = pkt_r64 body_end
+w1 = pkt_r64 add body_end 8
+tag0 = pkt_r64 add body_end 16
+tag1 = pkt_r64 add body_end 24
+compute_omkp_seal_tags body_end w0 w1
+if or ne tag0 get pos_state 0 ne tag1 get pos_state 1
+ret GATE_SEAL_DROP
+end
+ret 0
+end
+
+fn verify_omkp_packet pkt_n ulong to ulong
+if or lt pkt_n 24 gt pkt_n MAX_PKT_BYTES
+ret GATE_MAGIC_DROP
+end
+if or ne ulong get pkt_buf 0 79 ne ulong get pkt_buf 1 77
+ret GATE_MAGIC_DROP
+end
+if or ne ulong get pkt_buf 2 75 ne ulong get pkt_buf 3 80
+ret GATE_MAGIC_DROP
+end
+
+verb = ulong get pkt_buf 4
+flags = ulong get pkt_buf 5
+if gt verb 4
+ret GATE_TOKEN_DROP
+end
+nt = pkt_r16 6
+if or eq nt 0 gt nt 1023
+ret GATE_TOKEN_DROP
+end
+if ne pkt_r64 8 RUNG4_BASIS_HASH
+ret GATE_BASIS_DROP
+end
+
+has_seal = and flags 1
+rec_sz = ulong 0
+if ne has_seal 0
+rec_sz = 32
+end
+pay_bytes = div add mul nt 10 7 8
+body_end = add 24 pay_bytes
+if ne pkt_n add body_end rec_sz
+ret GATE_TOKEN_DROP
+end
+
+target_sort = pkt_r32 20
+if and ne target_sort SORT_SASS ne target_sort SORT_A64
+ret GATE_TOKEN_DROP
+end
+
+rc_tok = verify_omkp_tokens nt target_sort
+if ne rc_tok 0
+ret rc_tok
+end
+
+if ne has_seal 0
+if ne verify_omkp_seal body_end 0
+ret GATE_SEAL_DROP
+end
+end
+
+put omkp_meta 0 verb
+put omkp_meta 1 flags
+put omkp_meta 2 nt
+put omkp_meta 3 target_sort
+put omkp_meta 4 has_seal
+ret CODE_OK
+end
+
+note ============================================================================
+note 4. Bounded HTTP/1.1 Parser & Zero-Allocation JSON Response Builder
+note ============================================================================
+
+fn req_has_prefix off ulong s view uchar * req_n ulong to bool
+ls = len s
+if gt add off ls req_n
+ret false
+end
+for i ulong ls bound 32
+if ne get req_buf add off i get s i
+ret false
+end
+end
+ret true
+end
+
+fn req_has_ci_prefix off ulong s view uchar * req_n ulong to bool
+ls = len s
+if gt add off ls req_n
+ret false
+end
+for i ulong ls bound 32
+c = get req_buf add off i
+if and ge c 65 le c 90
+c = add c 32
+end
+if ne c get s i
+ret false
+end
+end
+ret true
+end
+
+fn parse_http_headers req_n ulong to long
+note Returns >= 0 header end offset (`\r\n\r\n` + 4) when complete, 0 if incomplete, -1 if malformed/too large!
+put http_meta 0 0
+put http_meta 1 0
+put http_meta 2 0
+put http_meta 3 0
+
+hend = ulong 0
+if lt req_n 4
+ret 0
+end
+lim = sub req_n 3
+for i ulong lim bound 8192
+if and eq get req_buf i 13 eq get req_buf add i 1 10
+if and eq get req_buf add i 2 13 eq get req_buf add i 3 10
+hend = add i 4
+break
+end
+end
+end
+if eq hend 0
+if ge req_n 8192
+ret neg long 1
+end
+ret 0
+end
+put http_meta 2 hend
+
+if or req_has_prefix 0 m_get1 hend req_has_prefix 0 m_get2 hend
+put http_meta 0 1
+put http_meta 1 1
+ret long hend
+end
+if req_has_prefix 0 m_post hend
+put http_meta 0 2
+put http_meta 1 2
+else
+put http_meta 0 3
+put http_meta 1 0
+ret long hend
+end
+
+note Scan headers for `Content-Length:` on POST /omkp
+pos = ulong 0
+while lt pos hend bound 4096
+if and eq get req_buf pos 13 eq get req_buf add pos 1 10
+lstart = add pos 2
+if req_has_ci_prefix lstart h_clen hend
+p = add lstart len h_clen
+while and lt p hend eq get req_buf p 32 bound 16
+p = add p 1
+end
+cl = ulong 0
+digits = ulong 0
+while lt p hend bound 16
+ch = ulong get req_buf p
+if or lt ch 48 gt ch 57
+break
+end
+cl = add mul cl 10 sub ch 48
+digits = add digits 1
+p = add p 1
+end
+if or eq digits 0 gt cl MAX_PKT_BYTES
+ret neg long 1
+end
+put http_meta 3 cl
+ret long hend
+end
+end
+pos = add pos 1
+end
+ret neg long 1
+end
+
+fn rsp_putc c uchar to void
+n = get rsp_len 0
+if lt n RSP_CAP
+put rsp_buf n c
+put rsp_len 0 add n 1
+end
+end
+
+fn rsp_puthdr s view uchar * to void
+for i ulong len s bound 256
+c = get s i
+if eq c 10
+rsp_putc 13
+end
+rsp_putc c
+end
+end
+
+fn rsp_puts s view uchar * to void
+for i ulong len s bound 256
+rsp_putc get s i
+end
+end
+
+fn rsp_putu v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+rsp_putc get d n
+end
+end
+
+fn dec_len v ulong to ulong
+n = ulong 1
+x = div v 10
+while gt x 0 bound 24
+n = add n 1
+x = div x 10
+end
+ret n
+end
+
+fn build_http_response status_code ulong gate_code ulong to ulong
+put rsp_len 0 0
+
+if eq status_code 200
+if eq get http_meta 1 1
+blen = add len j_hlth1 dec_len get stat_accepted 0
+blen = add blen len j_hlth2
+blen = add blen dec_len get stat_dropped 0
+blen = add blen len j_end
+rsp_puthdr r_200
+rsp_putu blen
+rsp_puthdr r_crlf2
+rsp_puts j_hlth1
+rsp_putu get stat_accepted 0
+rsp_puts j_hlth2
+rsp_putu get stat_dropped 0
+rsp_puts j_end
+ret 200
+end
+blen = add len j_pass1 dec_len get omkp_meta 0
+blen = add blen add len j_pass2 dec_len get omkp_meta 3
+blen = add blen add len j_pass3 dec_len get omkp_meta 2
+blen = add blen add len j_pass4 dec_len get omkp_meta 4
+blen = add blen add len j_pass5 add dec_len get stat_accepted 0 len j_end
+rsp_puthdr r_200
+rsp_putu blen
+rsp_puthdr r_crlf2
+rsp_puts j_pass1
+rsp_putu get omkp_meta 0
+rsp_puts j_pass2
+rsp_putu get omkp_meta 3
+rsp_puts j_pass3
+rsp_putu get omkp_meta 2
+rsp_puts j_pass4
+rsp_putu get omkp_meta 4
+rsp_puts j_pass5
+rsp_putu get stat_accepted 0
+rsp_puts j_end
+ret 200
+end
+
+if eq status_code 404
+rsp_puthdr r_404
+rsp_putu len j_404b
+rsp_puthdr r_crlf2
+rsp_puts j_404b
+ret 404
+end
+
+blen = add len j_drop1 dec_len gate_code
+blen = add blen len j_drop2
+blen = add blen dec_len get stat_dropped 0
+blen = add blen len j_end
+if eq status_code 409
+rsp_puthdr r_409
+else
+if eq status_code 422
+rsp_puthdr r_422
+else
+if eq status_code 403
+rsp_puthdr r_403
+else
+rsp_puthdr r_400
+end
+end
+end
+rsp_putu blen
+rsp_puthdr r_crlf2
+rsp_puts j_drop1
+rsp_putu gate_code
+rsp_puts j_drop2
+rsp_putu get stat_dropped 0
+rsp_puts j_end
+ret status_code
+end
+
+fn handle_http_buffer req_n ulong to ulong
+hrc = parse_http_headers req_n
+if le hrc 0
+put stat_dropped 0 add get stat_dropped 0 1
+ret build_http_response 400 GATE_MAGIC_DROP
+end
+hend = ulong hrc
+route = get http_meta 1
+if eq route 1
+ret build_http_response 200 0
+end
+if ne route 2
+ret build_http_response 404 404
+end
+
+clen = get http_meta 3
+if lt req_n add hend clen
+put stat_dropped 0 add get stat_dropped 0 1
+ret build_http_response 400 GATE_MAGIC_DROP
+end
+for i ulong clen bound 8192
+put pkt_buf i get req_buf add hend i
+end
+
+grc = verify_omkp_packet clen
+if eq grc CODE_OK
+put stat_accepted 0 add get stat_accepted 0 1
+ret build_http_response 200 0
+end
+put stat_dropped 0 add get stat_dropped 0 1
+if eq grc GATE_BASIS_DROP
+ret build_http_response 409 grc
+end
+if eq grc GATE_ARITY_DROP
+ret build_http_response 422 grc
+end
+if eq grc GATE_SEAL_DROP
+ret build_http_response 403 grc
+end
+ret build_http_response 400 grc
+end
+
+note ============================================================================
+note 5. Non-Blocking Linux TCP Server (`socknew` / `waitio` / `accept` / 2s Deadline)
+note ============================================================================
+
+fn wait_fd_until fd int ev int deadline ulong to long
+for it ulong 1024
+now = ulong monons
+if ge now deadline
+ret neg long 110
+end
+rem_ns = long sub deadline now
+r = waitio fd ev rem_ns
+if eq r 0
+ret neg long 110
+end
+if ne r -4
+ret r
+end
+end
+ret neg long 110
+end
+
+fn send_all_deadline fd int nbytes ulong deadline ulong to long
+p = ulong 0
+while lt p nbytes bound 1024
+r = send fd rsp_buf p sub nbytes p 64
+if gt r 0
+p = add p ulong r
+else
+if eq r -11
+w = wait_fd_until fd 4 deadline
+if lt w 0
+ret w
+end
+else
+if ne r -4
+ret r
+end
+end
+end
+end
+ret 0
+end
+
+fn serve_one_conn cfd int to void
+deadline = add ulong monons CONN_TIMEOUT_NS
+got = ulong 0
+need = REQ_CAP
+hdr_parsed = ulong 0
+
+for it ulong 2048
+if ge got need
+break
+end
+r = recv cfd req_buf got sub REQ_CAP got 64
+if gt r 0
+got = add got ulong r
+if eq hdr_parsed 0
+hp = parse_http_headers got
+if lt hp 0
+sc = build_http_response 400 GATE_MAGIC_DROP
+sr = send_all_deadline cfd get rsp_len 0 deadline
+c = fclose cfd
+ret
+end
+if gt hp 0
+hdr_parsed = 1
+if eq get http_meta 1 2
+need = add ulong hp get http_meta 3
+else
+need = ulong hp
+end
+if gt need REQ_CAP
+sc = build_http_response 400 GATE_MAGIC_DROP
+sr = send_all_deadline cfd get rsp_len 0 deadline
+c = fclose cfd
+ret
+end
+end
+end
+else
+if eq r 0
+break
+end
+if eq r -11
+w = wait_fd_until cfd 1 deadline
+if lt w 0
+c = fclose cfd
+ret
+end
+else
+if ne r -4
+c = fclose cfd
+ret
+end
+end
+end
+end
+
+sc = handle_http_buffer got
+sr = send_all_deadline cfd get rsp_len 0 deadline
+c = fclose cfd
+end
+
+fn run_tcp_daemon port ulong to int
+if or eq port 0 gt port 65535
+ret 2
+end
+for i ulong 16
+put addr_buf i 0
+end
+put addr_buf 0 2
+put addr_buf 2 uchar shr port 8
+put addr_buf 3 uchar and port 255
+
+for i ulong 4
+put one_buf i 0
+end
+put one_buf 0 1
+
+lfd = socknew 2 526337 0
+if lt lfd 0
+ret 71
+end
+r = sockopt int lfd 1 2 one_buf 0 4
+if eq r 0
+r = bind int lfd addr_buf 0 16
+end
+if eq r 0
+r = listen int lfd 128
+end
+if ne r 0
+c = fclose int lfd
+ret 72
+end
+
+ostr s_listen
+odec port
+ostr s_listenb
+ohex64 RUNG4_BASIS_HASH
+ostr s_nl
+oflush
+
+while true bound 1073741824
+w = waitio int lfd 1 -1
+if gt w 0
+cfd = accept int lfd 526336
+if ge cfd 0
+nd = sockopt int cfd 6 1 one_buf 0 4
+serve_one_conn int cfd
+end
+end
+end
+c = fclose int lfd
+ret 0
+end
+
+note ============================================================================
+note 6. Sealed OMKP Packet Builder & Deterministic Edge Self-Test
+note ============================================================================
+
+fn set_demo4 t0 ulong t1 ulong t2 ulong t3 ulong to void
+put demo_toks 0 t0
+put demo_toks 1 t1
+put demo_toks 2 t2
+put demo_toks 3 t3
+end
+
+fn build_demo_omkp with_seal bool nt ulong tsort ulong to ulong
+put pkt_buf 0 79
+put pkt_buf 1 77
+put pkt_buf 2 75
+put pkt_buf 3 80
+put pkt_buf 4 1
+fl = uchar 2
+if with_seal
+fl = uchar 3
+end
+put pkt_buf 5 fl
+pkt_w16 6 nt
+pkt_w64 8 RUNG4_BASIS_HASH
+pkt_w32 16 1
+pkt_w32 20 tsort
+
+pos = ulong 24
+bits = ulong 0
+nb = ulong 0
+for i ulong nt bound 4
+t = and get demo_toks i 1023
+bits = or bits shl t nb
+nb = add nb 10
+while ge nb 8 bound 4
+put pkt_buf pos uchar and bits 255
+pos = add pos 1
+bits = shr bits 8
+nb = sub nb 8
+end
+end
+if gt nb 0
+put pkt_buf pos uchar and bits 255
+pos = add pos 1
+end
+
+if with_seal
+w0 = ulong 0x38bb29e81854fc9c
+w1 = ulong 0xb2767916c23a6610
+compute_omkp_seal_tags pos w0 w1
+pkt_w64 pos w0
+pkt_w64 add pos 8 w1
+pkt_w64 add pos 16 get pos_state 0
+pkt_w64 add pos 24 get pos_state 1
+pos = add pos 32
+end
+ret pos
+end
+
+fn stage_req_crlf s view uchar * pos_in ulong to ulong
+pos = pos_in
+for i ulong len s bound 256
+c = get s i
+if eq c 10
+put req_buf pos 13
+pos = add pos 1
+end
+put req_buf pos c
+pos = add pos 1
+end
+ret pos
+end
+
+fn stage_post_req pkt_n ulong to ulong
+pos = stage_req_crlf t_post_p1 0
+d = new uchar 24 0
+n = ulong 0
+x = pkt_n
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+put req_buf pos get d n
+pos = add pos 1
+end
+pos = stage_req_crlf r_crlf2 pos
+for i ulong pkt_n bound 8192
+put req_buf pos get pkt_buf i
+pos = add pos 1
+end
+ret pos
+end
+
+fn fail_step step ulong to int
+ostr s_fail
+odec step
+ostr s_nl
+oflush
+ret int step
+end
+
+fn run_edge_selftest to int
+ostr s_hdr
+bh = compute_rung4_basis_hash
+if ne bh RUNG4_BASIS_HASH
+ret fail_step 62
+end
+ostr s_pin
+ohex64 bh
+ostr s_nl
+
+put stat_accepted 0 0
+put stat_dropped 0 0
+
+note 1. GET /healthz -> HTTP 200
+n_hlth = stage_req_crlf t_req_hlth 0
+if ne handle_http_buffer n_hlth 200
+ret fail_step 1
+end
+
+note 2. Unknown route -> HTTP 404
+n_404 = stage_req_crlf t_req_404 0
+if ne handle_http_buffer n_404 404
+ret fail_step 2
+end
+
+note 3. Valid unsealed SASS Rung-4 packet (768 -> 777 -> 769 -> 770) -> HTTP 200
+set_demo4 TOK_OMMA_SP TOK_SASS_GL_IMAD TOK_STG_SYS TOK_SASS_EXT
+pn = build_demo_omkp false 4 SORT_SASS
+rn = stage_post_req pn
+if ne handle_http_buffer rn 200
+ret fail_step 3
+end
+
+note 4. Valid Poseidon2-sealed SASS Rung-4 packet (61 bytes) -> HTTP 200
+set_demo4 TOK_OMMA_SP TOK_SASS_GL_IMAD TOK_STG_SYS TOK_SASS_EXT
+pn = build_demo_omkp true 4 SORT_SASS
+tag0_live = pkt_r64 sub pn 16
+rn = stage_post_req pn
+if ne handle_http_buffer rn 200
+ret fail_step 4
+end
+
+note 5. Valid Poseidon2-sealed AArch64 Rung-4 packet (772 -> 775 -> 778 -> 776) -> HTTP 200
+set_demo4 TOK_A64_GL_PROLOG TOK_A64_GL_MUL TOK_PROM_MUL9 TOK_A64_GL_SHL_RT
+pn = build_demo_omkp true 4 SORT_A64
+rn = stage_post_req pn
+if ne handle_http_buffer rn 200
+ret fail_step 5
+end
+
+note 6. Gate 61 neg ctrl: bad magic -> HTTP 400
+set_demo4 TOK_A64_INC 0 0 0
+pn = build_demo_omkp false 1 SORT_A64
+put pkt_buf 0 88
+rn = stage_post_req pn
+if ne handle_http_buffer rn 400
+ret fail_step 6
+end
+
+note 7. Gate 62 neg ctrl: wrong basis_hash -> HTTP 409 Conflict
+set_demo4 TOK_A64_INC 0 0 0
+pn = build_demo_omkp false 1 SORT_A64
+put pkt_buf 8 xor get pkt_buf 8 uchar 1
+rn = stage_post_req pn
+if ne handle_http_buffer rn 409
+ret fail_step 7
+end
+
+note 8. Gate 63 neg ctrl: unallocated slot 784 -> HTTP 400
+set_demo4 784 0 0 0
+pn = build_demo_omkp false 1 SORT_A64
+rn = stage_post_req pn
+if ne handle_http_buffer rn 400
+ret fail_step 8
+end
+
+note 9. Gate 64 neg ctrl: cross-sort A64 slot inside SASS stream -> HTTP 422
+set_demo4 TOK_A64_INC 0 0 0
+pn = build_demo_omkp false 1 SORT_SASS
+rn = stage_post_req pn
+if ne handle_http_buffer rn 422
+ret fail_step 9
+end
+
+note 10. Gate 85 neg ctrl: 1-bit tamper in Poseidon2-OMH08 seal tag -> HTTP 403 Forbidden
+set_demo4 TOK_OMMA_SP TOK_SASS_GL_IMAD TOK_STG_SYS TOK_SASS_EXT
+pn = build_demo_omkp true 4 SORT_SASS
+put pkt_buf sub pn 1 xor get pkt_buf sub pn 1 uchar 1
+rn = stage_post_req pn
+if ne handle_http_buffer rn 403
+ret fail_step 10
+end
+
+if or ne get stat_accepted 0 3 ne get stat_dropped 0 5
+ret fail_step 11
+end
+
+ostr s_gates
+ostr s_pos
+odec get stat_accepted 0
+ostr s_posb
+odec get stat_dropped 0
+ostr s_posc
+ohex64 tag0_live
+ostr s_nl
+ostr s_ok
+oflush
+ret 0
+end
+
+fn wr_demo_file idx ulong nbytes ulong to long
+n = argread idx argb 0 511
+if le n 0
+ret neg long 1
+end
+fd = int fopen argb 0 ulong n 577 420
+if lt fd 0
+ret long fd
+end
+p = ulong 0
+while lt p nbytes bound 256
+r = write fd pkt_buf p sub nbytes p
+if le r 0
+c = fclose fd
+ret neg long 1
+end
+p = add p ulong r
+end
+c = fclose fd
+ret long nbytes
+end
+
+fn main to int
+init_rung4_slots
+if ne compute_rung4_basis_hash RUNG4_BASIS_HASH
+ret 62
+end
+
+if le argcnt 1
+ret run_edge_selftest
+end
+if arg_eq 1 c_self
+ret run_edge_selftest
+end
+if and ge argcnt 3 arg_eq 1 c_serve
+port = arg_port 2
+ret run_tcp_daemon port
+end
+if and ge argcnt 3 arg_eq 1 c_demo
+set_demo4 TOK_OMMA_SP TOK_SASS_GL_IMAD TOK_STG_SYS TOK_SASS_EXT
+pn = build_demo_omkp true 4 SORT_SASS
+if le wr_demo_file 2 pn 0
+ret 70
+end
+ostr s_demo_ok
+odec pn
+ostr s_listenb
+ohex64 RUNG4_BASIS_HASH
+ostr s_nl
+oflush
+ret 0
+end
+ret run_edge_selftest
+end
