@@ -2488,6 +2488,107 @@ gkstg64o 10 16 0 false
 gkstg64o 14 18 0 true
 gkexit
 end
+note 96 NVFP4_SP_OMMA: Live Physical GB10 SM121 1 PFLOP (1,000 TF) 2:4 Sparse
+note OMMA.SF.SP.168128.F32.E2M1.E2M1.UE4M3.4X in-register instruction-rate benchmark.
+note 128 threads/CTA (4 warps/CTA = 1 warp/SM-subpartition) x 48 CTAs = 192 warps (6,144 thr).
+note Works identically on /tmp/omega_vfio_kern.shm (zero nvidia.ko), /dev/aien-gpu, and /dev/nvidiactl.
+note ABI: c[0x0][896] = in_va (rem_warps, ktiles_hi, ktiles_lo, A/B/E/SA/SB), c[0x0][904] = out_va.
+fn gkommasp rd uint ra uint rb uint resa uint rsb uint wt uint to void
+w0 = or or 29823 shl rd 16 shl ra 24
+w1 = or or 1879048192 rb or shl resa 8 shl rsb 20
+w2 = or 343552 rd
+gkq w0 w1 w2 or gkcw 2 7 7 wt 8192
+end
+fn gkstgqop a uint b uint off uint more bool p uint to void
+w0 = or or 2438 shl p 12 shl a 24
+w1 = or b shl off 8
+gkst w0 w1 202382596 more
+end
+fn grnvfp4sp_ktile to void
+for g uint 8
+gkommasp add 16 mul g 4 8 12 48 50 0
+end
+end
+fn grnvfp4sp to void
+put gkpend 0 0
+gkldc 1 892 false
+gks2r 0 33 true
+gks2r 2 37 true
+gkq 4278482860 27392 134220288 or gkcw 4 2 7 get gkpend 0 8192
+put gkpend 0 4
+gkldc64 4 896
+gkldc64 6 904
+gkq 31000 0 0 gkcw 6 7 7 get gkpend 0
+put gkpend 0 0
+note wid = ctaid.x * 4 + (tid.x >> 5) in R3 (0..191)
+gkshr 3 0 5
+gkimadi 3 2 4 3
+note Per-lane load addresses: R52:53 = in_va + 64 + lane*16; R54:55 = in_va + 1088 + lane*4
+gkandi 56 0 31
+gkimadi 57 56 16 255
+gkmovi 58 64
+gkiadd 57 57 58
+gkimadw 52 57 1 4
+gkimadi 57 56 4 255
+gkmovi 58 1088
+gkiadd 57 57 58
+gkimadw 54 57 1 4
+note Load compressed 2:4 E2M1 A (R8..11), dense B (R12..15), Re:Rsa pair (R48:49), Rsb (R50), and config
+gkldgqo 8 52 0 false
+gkldgqo 12 52 512 true
+gkldg 48 54 0 true
+gkldg 49 54 128 true
+gkldg 50 54 256 true
+gkldg 56 4 0 true
+gkldg 57 4 4 true
+gkldg 58 4 8 true
+gkq 31000 0 0 gkcw 6 7 7 get gkpend 0
+put gkpend 0 0
+gkmovi 51 4294967295
+for i uint 32
+gkmovz add 16 i
+end
+note Select total_ktiles in R57: (wid < rem_warps) ? ktiles_hi : ktiles_lo
+gkisetp 1 3 56 1
+gkfx or uint 37378 shl uint 57 16 58 3840
+gkshr 58 57 4
+gkandi 59 57 15
+note Main 16-ktile unrolled loop (128 OMMA.SF.SP.168128 ops per branch)
+gkisge 0 58 1
+p_skm = grbfwd_mk 8
+main_top = div get gkat 0 16
+for u uint 14
+grnvfp4sp_ktile
+end
+gkiadd 58 58 51
+grnvfp4sp_ktile
+gkisge 0 58 1
+grnvfp4sp_ktile
+gkbra 0 ulong main_top
+grbfwd_fx 8 p_skm
+note Remainder 1-ktile loop (0..15 ktiles)
+gkisge 0 59 1
+p_skr = grbfwd_mk 8
+rem_top = div get gkat 0 16
+grnvfp4sp_ktile
+gkiadd 59 59 51
+gkisge 0 59 1
+gkbra 0 ulong rem_top
+grbfwd_fx 8 p_skr
+note Drain 29-cycle OMMA writeback latency before STG.E.128
+for i uint 6
+gkq 31000 0 0 gkcw 6 7 7 0
+end
+gkimadw 52 3 32 6
+gkandi 56 0 31
+gkmovz 57
+gkisetp 2 56 57 2
+gkmovi 58 31
+gkisetp 3 56 58 2
+gkstgqop 52 16 0 false 2
+gkstgqop 52 44 16 true 3
+gkexit
+end
 note 87 CE_BF16: 2-pass online softmax CE (256 thr/CTA = 8 warps/CTA!) reading packed logits_bf16
 note from arg 2-3 and writing packed dlogits_bf16 to arg 8-9 (0 SHFLs, coalesced 128B STG!).
 note Args: 0 R*32, 2-3 logits_bf16, 4-5 y, 6-7 stats, 8-9 dlogits_bf16.
@@ -2903,6 +3004,14 @@ end
 put gkthr 89 256
 put gkgpr 89 72
 put gksm 89 4096
+gkslot 96
+grnvfp4sp
+if gt get gkat 0 mul ulong 97 16384
+ret false
+end
+put gkthr 96 128
+put gkgpr 96 64
+put gksm 96 0
 ret true
 end
 fn grfa_all to bool

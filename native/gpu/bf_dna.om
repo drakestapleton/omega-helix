@@ -226,8 +226,8 @@ end
 if not bf_emit_all
   bf_fail_stop 70
 end
-rc = mapwrite get gbmem 4 0 gkcode 0 1572864
-if ne rc long 1572864
+rc = mapwrite get gbmem 4 0 gkcode 0 1605632
+if ne rc long 1605632
   bf_fail_stop 70
 end
 bf_upload_weights int get dn_st 18 get dn_st 12
