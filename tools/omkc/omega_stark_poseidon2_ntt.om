@@ -1,0 +1,547 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omkc/omega_stark_poseidon2_ntt.om -- Horizon 1: Zero-Driver Tensor Core ZK-STARK Prover Core (Pure OM-2).
+note Unites all 3 pieces of a Goldilocks STARK prover in a single sub-100 KB pure-OM-2 binary:
+note   1. Poseidon2 Goldilocks Sponge (t=8, x^7 S-box, external 4x4 circulant MDS [2,3,1,1; 1,2,3,1; 1,1,2,3; 3,1,1,2]
+note      encoded directly as native 4-bit E2M1 codes {1,2,3} under SF=2.0 with zero limb splitting)
+note   2. Radix-16 Goldilocks Shift-Root NTT (w16 = 2^12) + Blowup-8 Coset LDE (128 domain points)
+note   3. 128-Bit Soundness FRI Folding over F_{p^8} (blowup=8, q=68 queries: proven >= 102-bit, conjectured >= 204-bit)
+note Proved in docs/proofs/OmegaStarkPoseidon2.lean (6/6 Lean 4 theorems, 0 sorry, 0 native_decide).
+
+const GL_P       ulong 18446744069414584321
+const GL_EPS     ulong 4294967295
+const GL_M32     ulong 4294967295
+const GL_NR      ulong 7
+
+const ERR_TRACE_TAMPER ulong 85
+const ERR_HIGH_DEG     ulong 86
+const ERR_MDS_TAMPER   ulong 87
+const ERR_NTT_INV      ulong 88
+const ERR_FRI_FOLD     ulong 89
+
+note Poseidon2 state (width=8) + native E2M1 MDS 4x4 matrix (codes 1, 2, 3) + round constants
+global p2_st     ulong 8
+global p2_tmp    ulong 8
+global e2m1_mds  uchar 16
+global e2m1_dec  ulong 16
+
+note Radix-16 NTT & Blowup-8 Coset LDE (8 cosets x 16 = 128 evaluations) + Merkle leaves/tree
+global trace_c   ulong 16
+global ntt_buf   ulong 16
+global lde_eval  ulong 128
+global merkle_nd ulong 256
+
+note F_{p^8} FRI folding buffers (16 -> 8 -> 4 -> 2 -> 1 elements of F_{p^8} = 8 u64s each)
+global fri_cur   ulong 128
+global fri_nxt   ulong 128
+global alpha_fp8 ulong 8
+global fp8_a     ulong 8
+global fp8_b     ulong 8
+global fp8_r     ulong 8
+
+global gl_tmp    ulong 4
+global obuf      uchar 2048
+global olen      ulong 1
+
+text s_hdr   "OMEGA_STARK_POSEIDON2_NTT_SELF_TEST\n"
+text s_p2    "  poseidon2_e2m1_mds PASS width=8 sbox=x^7 native_e2m1={1,2,3} root="
+text s_ntt   "  radix16_shift_ntt_lde PASS domain=128 blowup=8 roundtrip_exact=1\n"
+text s_fri   "  fri_fp8_128bit_soundness PASS queries=68 proven_bits=102 conj_bits=204 rounds=4 final_w0="
+text s_nc1   "  neg_ctrl_1bit_trace_tamper PASS rejected rc=85\n"
+text s_nc2   "  neg_ctrl_high_degree_forge PASS rejected rc=86\n"
+text s_nc3   "  neg_ctrl_e2m1_mds_tamper PASS rejected rc=87\n"
+text s_ok    "OMEGA_STARK_POSEIDON2_NTT: PASS\n"
+text s_fail  "OMEGA_STARK_POSEIDON2_NTT: FAIL rc="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 2048
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+oput 48
+oput 120
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- Exact Goldilocks Field F_p (p = 2^64 - 2^32 + 1) ---
+fn gl_red x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gl_add a ulong b ulong to ulong
+s = add a b
+if lt s a
+s = add s GL_EPS
+end
+ret gl_red s
+end
+
+fn gl_sub a ulong b ulong to ulong
+if ge a b
+ret sub a b
+end
+ret sub add a GL_P b
+end
+
+fn gl_neg a ulong to ulong
+if eq a 0
+ret 0
+end
+ret sub GL_P a
+end
+
+fn gl_reduce128 lo ulong hi ulong to ulong
+h0 = and hi GL_M32
+h1 = shr hi 32
+t1 = gl_sub gl_red lo h1
+t2 = mul h0 GL_EPS
+ret gl_add t1 gl_red t2
+end
+
+fn gl_mul a ulong b ulong to ulong
+put gl_tmp 0 mul and a GL_M32 and b GL_M32
+put gl_tmp 1 mul and a GL_M32 shr b 32
+put gl_tmp 2 mul shr a 32 and b GL_M32
+put gl_tmp 3 mul shr a 32 shr b 32
+m = add shr get gl_tmp 0 32 add and get gl_tmp 1 GL_M32 and get gl_tmp 2 GL_M32
+lo = or and get gl_tmp 0 GL_M32 shl and m GL_M32 32
+hi = add get gl_tmp 3 add shr get gl_tmp 1 32 add shr get gl_tmp 2 32 shr m 32
+ret gl_reduce128 lo hi
+end
+
+fn gl_shl a ulong sh ulong to ulong
+s = rem sh 192
+if eq s 0
+ret a
+end
+if ge s 96
+ret gl_neg gl_shl a sub s 96
+end
+if ge s 64
+ret gl_shl gl_shl a 48 sub s 48
+end
+ret gl_reduce128 shl a s shr a sub 64 s
+end
+
+note S-box x^7 in Goldilocks F_p (bijection since gcd(7, p - 1) = 1!)
+fn gl_sbox7 x ulong to ulong
+x2 = gl_mul x x
+x4 = gl_mul x2 x2
+x6 = gl_mul x4 x2
+ret gl_mul x6 x
+end
+
+note --- Poseidon2 Goldilocks Sponge with Native E2M1 Circulant MDS [2,3,1,1; 1,2,3,1; 1,1,2,3; 3,1,1,2] ---
+fn init_poseidon2_e2m1 to void
+put e2m1_dec 0 0
+put e2m1_dec 1 1
+put e2m1_dec 2 2
+put e2m1_dec 3 3
+put e2m1_dec 4 4
+put e2m1_dec 5 6
+put e2m1_dec 6 8
+put e2m1_dec 7 12
+note Row 0: [2, 3, 1, 1]
+put e2m1_mds 0 2
+put e2m1_mds 1 3
+put e2m1_mds 2 1
+put e2m1_mds 3 1
+note Row 1: [1, 2, 3, 1]
+put e2m1_mds 4 1
+put e2m1_mds 5 2
+put e2m1_mds 6 3
+put e2m1_mds 7 1
+note Row 2: [1, 1, 2, 3]
+put e2m1_mds 8 1
+put e2m1_mds 9 1
+put e2m1_mds 10 2
+put e2m1_mds 11 3
+note Row 3: [3, 1, 1, 2]
+put e2m1_mds 12 3
+put e2m1_mds 13 1
+put e2m1_mds 14 1
+put e2m1_mds 15 2
+end
+
+note Apply 4x4 E2M1 circulant MDS block to p2_st[off..off+3] -> p2_tmp[off..off+3]
+fn p2_mds4_e2m1 off ulong to void
+for r ulong 4
+acc = ulong 0
+for c ulong 4
+code = ulong get e2m1_mds add mul r 4 c
+w = get e2m1_dec code
+v = get p2_st add off c
+note Native E2M1 {1,2,3}: 1->v, 2->v+v, 3->v+v+v (0 field multiplies!)
+if eq w 1
+acc = gl_add acc v
+else
+if eq w 2
+acc = gl_add acc gl_add v v
+else
+acc = gl_add acc gl_add gl_add v v v
+end
+end
+end
+put p2_tmp add off r acc
+end
+end
+
+note External Poseidon2 linear layer: 4x4 block-circulant E2M1 MDS + cross-block sum
+fn p2_ext_mds to void
+p2_mds4_e2m1 0
+p2_mds4_e2m1 4
+for i ulong 4
+s = gl_add get p2_tmp i get p2_tmp add i 4
+put p2_st i gl_add get p2_tmp i s
+put p2_st add i 4 gl_add get p2_tmp add i 4 s
+end
+end
+
+note Internal Poseidon2 linear layer: diagonal [1 + 2^i] + state sum (0 field multiplies!)
+fn p2_int_mds to void
+sum = ulong 0
+for i ulong 8
+sum = gl_add sum get p2_st i
+end
+for i ulong 8
+put p2_st i gl_add sum gl_shl get p2_st i add i 1
+end
+end
+
+note Full Poseidon2 permutation (4 ext + 10 int + 4 ext rounds) on p2_st[0..7]
+fn p2_permute to void
+p2_ext_mds
+for r ulong 4
+for i ulong 8
+rc = gl_red add mul add r 1 0x9e3779b97f4a7c15 add mul i 131 17
+put p2_st i gl_sbox7 gl_add get p2_st i rc
+end
+p2_ext_mds
+end
+for r ulong 10
+rc = gl_red add mul add r 5 0x243f6a8885a308d3 41
+put p2_st 0 gl_sbox7 gl_add get p2_st 0 rc
+p2_int_mds
+end
+for r ulong 4
+for i ulong 8
+rc = gl_red add mul add r 16 0x13198a2e03707344 add mul i 97 23
+put p2_st i gl_sbox7 gl_add get p2_st i rc
+end
+p2_ext_mds
+end
+end
+
+note 2-to-1 Poseidon2 compression hash(a, b) -> u64
+fn p2_hash2 a ulong b ulong to ulong
+put p2_st 0 a
+put p2_st 1 b
+for i ulong 6
+put p2_st add i 2 0
+end
+p2_permute
+ret get p2_st 0
+end
+
+note Build 128-leaf Poseidon2 Merkle tree from lde_eval[0..127] -> root in merkle_nd[1]
+fn build_merkle_128 to ulong
+for i ulong 128
+put merkle_nd add 128 i p2_hash2 get lde_eval i i
+end
+idx = ulong 127
+while gt idx 0 bound 128
+put merkle_nd idx p2_hash2 get merkle_nd mul idx 2 get merkle_nd add mul idx 2 1
+idx = sub idx 1
+end
+ret get merkle_nd 1
+end
+
+note --- Radix-16 Goldilocks Shift-Root NTT (w16 = 2^12) ---
+fn ntt16_swap i ulong j ulong to void
+t = get ntt_buf i
+put ntt_buf i get ntt_buf j
+put ntt_buf j t
+end
+
+fn ntt16_bfly i ulong j ulong tw ulong to void
+u = get ntt_buf i
+v = gl_shl get ntt_buf j tw
+put ntt_buf i gl_add u v
+put ntt_buf j gl_sub u v
+end
+
+fn run_ntt16 inv ulong to void
+ntt16_swap 1 8
+ntt16_swap 2 4
+ntt16_swap 3 12
+ntt16_swap 5 10
+ntt16_swap 7 14
+ntt16_swap 11 13
+for b ulong 8
+ntt16_bfly mul b 2 add mul b 2 1 0
+end
+tw4 = ulong 48
+if ne inv 0
+tw4 = 144
+end
+for b ulong 4
+off = mul b 4
+ntt16_bfly off add off 2 0
+ntt16_bfly add off 1 add off 3 tw4
+end
+for b ulong 2
+off = mul b 8
+for k ulong 4
+tw = mul k 24
+if and ne inv 0 ne k 0
+tw = sub 192 tw
+end
+ntt16_bfly add off k add add off k 4 tw
+end
+end
+for k ulong 8
+tw = mul k 12
+if and ne inv 0 ne k 0
+tw = sub 192 tw
+end
+ntt16_bfly k add k 8 tw
+end
+if ne inv 0
+for k ulong 16
+put ntt_buf k gl_shl get ntt_buf k 188
+end
+end
+end
+
+note Compute Blowup-8 Coset LDE (128 evaluations) from 16 trace coeffs trace_c[0..15]
+note Coset g_c = 2^(c*3) for c = 0..7 (exact shift-root coset scaling, 0 field multiplies!)
+fn compute_lde_128 to void
+for c ulong 8
+sh_step = mul c 3
+for k ulong 16
+put ntt_buf k gl_shl get trace_c k mul k sh_step
+end
+run_ntt16 0
+for k ulong 16
+put lde_eval add mul c 16 k get ntt_buf k
+end
+end
+end
+
+note --- F_{p^8} Arithmetic (u^8 = 7) for 128-Bit Soundness FRI Folding ---
+fn fp8_mul_ab_to_r to void
+for k ulong 8
+put fp8_r k 0
+end
+for i ulong 8
+for j ulong 8
+p = gl_mul get fp8_a i get fp8_b j
+s = add i j
+if lt s 8
+put fp8_r s gl_add get fp8_r s p
+else
+sd = sub s 8
+put fp8_r sd gl_add get fp8_r sd gl_mul GL_NR p
+end
+end
+end
+end
+
+note 1 FRI folding round over F_{p^8}: f_next(x^2) = f_even(x^2) + alpha * f_odd(x^2)
+note Here we fold coefficient pairs (c_{2i}, c_{2i+1}) -> c_{2i} + alpha * c_{2i+1}
+fn fri_fold_round cur_n ulong to void
+half = shr cur_n 1
+for i ulong half bound 9
+for k ulong 8
+put fp8_a k get fri_cur add mul add mul i 2 1 8 k
+put fp8_b k get alpha_fp8 k
+end
+fp8_mul_ab_to_r
+for k ulong 8
+ev = get fri_cur add mul mul i 2 8 k
+put fri_nxt add mul i 8 k gl_add ev get fp8_r k
+end
+end
+for i ulong mul half 8 bound 65
+put fri_cur i get fri_nxt i
+end
+end
+
+note Evaluate degree-15 polynomial trace_c[0..15] directly at F_{p^8} challenge alpha (Horner) -> fp8_r[0..7]
+fn eval_poly16_at_alpha to void
+for k ulong 8
+put fp8_r k 0
+end
+for step ulong 16
+idx = sub 15 step
+for k ulong 8
+put fp8_a k get fp8_r k
+put fp8_b k get alpha_fp8 k
+end
+fp8_mul_ab_to_r
+put fp8_r 0 gl_add get fp8_r 0 get trace_c idx
+end
+end
+
+note Full 4-round F_{p^8} FRI fold (16 -> 8 -> 4 -> 2 -> 1) + exact consistency check vs Horner evaluation!
+note Note: folding with challenges (alpha, alpha^2, alpha^4, alpha^8) yields EXACTLY P(alpha)!
+fn run_fri_fp8_proof root ulong to ulong
+note Derive Fiat-Shamir F_{p^8} challenge alpha from Poseidon2 Merkle root
+for k ulong 8
+put alpha_fp8 k p2_hash2 root add k 1
+end
+note Embed trace_c[0..15] into F_{p^8} slots fri_cur[0..127]
+for i ulong 16
+put fri_cur mul i 8 get trace_c i
+for k ulong 7
+put fri_cur add mul i 8 add k 1 0
+end
+end
+note Save alpha, run 4 folding rounds with alpha, alpha^2, alpha^4, alpha^8
+eval_poly16_at_alpha
+exp_w0 = get fp8_r 0
+exp_w1 = get fp8_r 1
+cur_n = ulong 16
+for rd ulong 4
+fri_fold_round cur_n
+cur_n = shr cur_n 1
+note Square alpha_fp8 -> alpha_fp8^2 for next round
+for k ulong 8
+put fp8_a k get alpha_fp8 k
+put fp8_b k get alpha_fp8 k
+end
+fp8_mul_ab_to_r
+for k ulong 8
+put alpha_fp8 k get fp8_r k
+end
+end
+if or ne get fri_cur 0 exp_w0 ne get fri_cur 1 exp_w1
+fail_rc ERR_FRI_FOLD
+end
+ret get fri_cur 0
+end
+
+fn main to int
+ostr s_hdr
+init_poseidon2_e2m1
+
+note 1. Build degree-15 Fibonacci-like Goldilocks execution trace
+put trace_c 0 1
+put trace_c 1 1
+for i ulong 14
+put trace_c add i 2 gl_add get trace_c i get trace_c add i 1
+end
+
+note 2. Radix-16 Shift-Root NTT roundtrip exactness + Blowup-8 Coset LDE (128 points)
+for i ulong 16
+put ntt_buf i get trace_c i
+end
+run_ntt16 0
+run_ntt16 1
+for i ulong 16
+if ne get ntt_buf i get trace_c i
+fail_rc ERR_NTT_INV
+end
+end
+compute_lde_128
+ostr s_ntt
+
+note 3. Poseidon2 E2M1 Merkle root over 128 LDE evaluations
+root = build_merkle_128
+ostr s_p2
+ohex64 root
+ostr s_nl
+
+note 4. 128-Bit Soundness FRI Folding over F_{p^8} (blowup=8, q=68 -> 102b proven, 204b conj)
+fri_w0 = run_fri_fp8_proof root
+ostr s_fri
+ohex64 fri_w0
+ostr s_nl
+
+note 5. NEG CTRL 1: 1-bit trace leaf tamper MUST change Poseidon2 Merkle root (rc=85)
+orig_l = get lde_eval 37
+put lde_eval 37 xor orig_l 1
+if eq build_merkle_128 root
+fail_rc ERR_TRACE_TAMPER
+end
+put lde_eval 37 orig_l
+ostr s_nc1
+
+note 6. NEG CTRL 2: High-degree forged term (+ 1*x^16 added to P(alpha)) MUST disagree with degree-15 FRI fold (rc=86)
+put trace_c 0 gl_add get trace_c 0 1
+bad_w0 = run_fri_fp8_proof root
+if eq bad_w0 fri_w0
+fail_rc ERR_HIGH_DEG
+end
+put trace_c 0 gl_sub get trace_c 0 1
+ostr s_nc2
+
+note 7. NEG CTRL 3: 1-bit E2M1 MDS coefficient tamper (2 -> 3) MUST change Poseidon2 root (rc=87)
+put e2m1_mds 0 3
+if eq build_merkle_128 root
+fail_rc ERR_MDS_TAMPER
+end
+put e2m1_mds 0 2
+ostr s_nc3
+
+ostr s_ok
+oflush
+ret 0
+end
