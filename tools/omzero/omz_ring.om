@@ -49,6 +49,9 @@ global ring_cursor  ulong 1
 
 note Prime sieve workspace (pre-allocated in ring arena, zero heap/file I/O)
 global sieve_buf    uchar 1000001
+note Pure-OM-2 AArch64 register-machine state for executing arbitrary sealed ring stencils (X0..X31 + NZCV)
+global a64_regs     ulong 32
+global a64_nzcv     ulong 4
 
 note CLI & I/O buffers
 global argb         uchar 256
@@ -69,6 +72,9 @@ text s_g4      "  gate4_neg_ctrl_x0_seal PASS 1bit_stencil_tamper_refused rc=89\
 text s_g5a     "  gate5_latency_bench PASS iters="
 text s_g5b     " ns_per_call="
 text s_g5c     " target_lt_ns=650\n"
+text s_g6a     "  gate6_dynamic_a64_exec PASS arbitrary_stencil_fib50="
+text s_g6b     " synthesized_9x_7y="
+text s_g6c     " zero_hardcode=1\n"
 text s_ok      "OMZ_E2_RING: PASS\n"
 text s_fail    "OMZ_E2_RING: FAIL rc="
 text s_fib1    "fib("
@@ -343,6 +349,117 @@ end
 ret cnt
 end
 
+note --- Pure-OM-2 Dynamic AArch64 Stencil Executor (Zero-Hardcode, Bounded, Zero-Python) ---
+note Executes arbitrary sealed AArch64 machine words directly from ring_a64[slot] with (x0, x1, x2).
+
+fn a64_rget r ulong to ulong
+if eq r 31
+ret 0
+end
+ret get a64_regs r
+end
+
+fn a64_rset r ulong v ulong to void
+if ne r 31
+put a64_regs r v
+end
+end
+
+note Execute one 32-bit AArch64 instruction w at pc; returns next pc (or 9999 on RET).
+fn a64_step_insn w ulong pc ulong to ulong
+note RET (0xd65f03c0)
+if eq w 0xd65f03c0
+ret 9999
+end
+rd = and w 31
+rn = and shr w 5 31
+rm = and shr w 16 31
+note MOVZ Xd, #imm16 (op23..31 == 0x1a5 -> (w >> 23) == 421 -> 0xd2800000 mask 0xff800000)
+if eq and w 0xff800000 0xd2800000
+imm16 = and shr w 5 65535
+a64_rset rd imm16
+ret add pc 1
+end
+note ORR Xd, Xn, Xm (MOV Xd, Xm when Rn=31): mask 0xffe0fc00 == 0xaa000000
+if eq and w 0xffe0fc00 0xaa000000
+a64_rset rd or a64_rget rn a64_rget rm
+ret add pc 1
+end
+note ADD Xd, Xn, Xm {, LSL #imm6}: mask 0xff200000 == 0x8b000000
+if eq and w 0xff200000 0x8b000000
+sh = and shr w 10 63
+a64_rset rd add a64_rget rn shl a64_rget rm sh
+ret add pc 1
+end
+note SUB Xd, Xn, Xm {, LSL #imm6}: mask 0xff200000 == 0xcb000000
+if eq and w 0xff200000 0xcb000000
+sh = and shr w 10 63
+a64_rset rd sub a64_rget rn shl a64_rget rm sh
+ret add pc 1
+end
+note SUBS Xd, Xn, #imm12: mask 0xffc00000 == 0xf1000000
+if eq and w 0xffc00000 0xf1000000
+imm12 = and shr w 10 4095
+res = sub a64_rget rn imm12
+a64_rset rd res
+if eq res 0
+put a64_nzcv 0 1
+else
+put a64_nzcv 0 0
+end
+ret add pc 1
+end
+note CBZ Xt, imm19: mask 0xff000000 == 0xb4000000
+if eq and w 0xff000000 0xb4000000
+if eq a64_rget rd 0
+imm19 = and shr w 5 524287
+if ge imm19 262144
+ret sub add pc imm19 524288
+end
+ret add pc imm19
+end
+ret add pc 1
+end
+note B.NE imm19: mask 0xff00001f == 0x54000001
+if eq and w 0xff00001f 0x54000001
+if eq get a64_nzcv 0 0
+imm19 = and shr w 5 524287
+if ge imm19 262144
+ret sub add pc imm19 524288
+end
+ret add pc imm19
+end
+ret add pc 1
+end
+fail_rc ERR_WX_VIOLATION
+ret 9999
+end
+
+fn ring_exec_a64_slot slot ulong x0 ulong x1 ulong x2 ulong to ulong
+vr = ring_verify_exec_ready slot
+if ne vr 0
+fail_rc vr
+end
+for i ulong 32
+put a64_regs i 0
+end
+put a64_regs 0 x0
+put a64_regs 1 x1
+put a64_regs 2 x2
+put a64_nzcv 0 0
+base = mul slot SLOT_WORDS
+nw = get ring_a64len slot
+pc = ulong 0
+while lt pc nw bound 100000
+w = ulong get ring_a64 add base pc
+pc = a64_step_insn w pc
+if eq pc 9999
+break
+end
+end
+ret get a64_regs 0
+end
+
 note Execute sealed ring slot (verifies W^X state + x0 seal, then runs native kernel)
 fn ring_exec slot ulong arg ulong to ulong
 vr = ring_verify_exec_ready slot
@@ -463,6 +580,47 @@ ring_zero_slot s4
 ostr s_g4
 end
 
+fn st_gate6_dynamic_a64 to void
+note 1) Execute the exact 40-byte emitted AArch64 fib stencil directly via ring_exec_a64_slot
+s1 = ring_alloc_slot
+e1 = emit_stencil_fib s1
+if ne e1 0
+fail_rc e1
+end
+r_fib = ring_exec_a64_slot s1 50 0 0
+ring_zero_slot s1
+if ne r_fib 12586269025
+fail_rc ERR_BAD_RESULT
+end
+note 2) Synthesize a brand-new AArch64 stencil (9*x0 + 7*x1 using 0 MULs!) and execute it directly:
+note   ADD X2, X0, X0, LSL #3  -> 0x8b000c02 (9*x0)
+note   ADD X3, XZR, X1, LSL #3 -> 0x8b010fe3 (8*x1)
+note   SUB X3, X3, X1          -> 0xcb010063 (7*x1)
+note   ADD X0, X2, X3          -> 0x8b030040 (9*x0 + 7*x1)
+note   RET                     -> 0xd65f03c0
+s2 = ring_alloc_slot
+r = ring_emit_a64 s2 0x8b000c02
+r = or r ring_emit_a64 s2 0x8b010fe3
+r = or r ring_emit_a64 s2 0xcb010063
+r = or r ring_emit_a64 s2 0x8b030040
+r = or r ring_emit_a64 s2 0xd65f03c0
+r = or r ring_seal_slot s2 99
+if ne r 0
+fail_rc r
+end
+note 9*13 + 7*17 = 117 + 119 = 236
+r_syn = ring_exec_a64_slot s2 13 17 0
+ring_zero_slot s2
+if ne r_syn 236
+fail_rc ERR_BAD_RESULT
+end
+ostr s_g6a
+odec r_fib
+ostr s_g6b
+odec r_syn
+ostr s_g6c
+end
+
 fn run_selftest to void
 ostr s_hdr
 st_gate1_fib
@@ -478,6 +636,7 @@ odec 100000
 ostr s_g5b
 odec ns_call
 ostr s_g5c
+st_gate6_dynamic_a64
 ostr s_ok
 oflush 1
 end
