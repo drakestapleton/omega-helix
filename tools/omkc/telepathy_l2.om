@@ -33,8 +33,10 @@ const ST_CAS_REJECT  ulong 3
 const ST_VERB_ERR    ulong 4
 
 const FRAME_LEN      ulong 110
+const PAYLOAD_LEN    ulong 96
 const AF_PACKET      int 17
 const SOCK_RAW_NB    int 526339
+const SOCK_DGRAM_NB  int 526338
 const ETH_P_88B5_BE  int 46472
 
 const GL_P           ulong 18446744069414584321
@@ -55,6 +57,9 @@ global basis_ver     uint 1024
 global tx_frame      uchar 256
 global rx_frame      uchar 2048
 global sll_buf       uchar 20
+global sin_buf       uchar 16
+global one_buf       uchar 4
+global pfd_buf       uchar 16
 global dst_mac       uchar 6
 global src_mac       uchar 6
 global argb          uchar 128
@@ -73,13 +78,20 @@ global st_rkey_deny  ulong 1
 global st_cap_deny   ulong 1
 global st_cas_rej    ulong 1
 global st_graft_ok   ulong 1
+global st_l2_rx      ulong 1
+global st_udp_rx     ulong 1
 
 text c_serve         "serve"
+text c_fabric        "fabric"
 text c_soak          "soak"
 text s_self_ok       "TELEPATHY_L2_SELFTEST: PASS raddr=0x"
 text s_self_ok2      " cap_tag0=0x"
 text s_srv_start     "TELEPATHY_L2_SERVE_START ifindex="
+text s_fab_start     "TELEPATHY_FABRIC_START ifindex="
 text s_srv_done      "TELEPATHY_L2_SERVE_DONE frames="
+text s_fab_done      "TELEPATHY_FABRIC_DONE frames="
+text s_l2_c          " l2_frames="
+text s_udp_c         " udp_frames="
 text s_soak_pass     "TELEPATHY_L2_SOAK: PASS rounds="
 text s_soak_fail     "TELEPATHY_L2_SOAK: FAIL step="
 text s_frames        " wire_ops="
@@ -773,6 +785,191 @@ oflush
 ret 0
 end
 
+fn open_udp_sock peer_ip ulong port ulong to int
+fd = socknew 2 SOCK_DGRAM_NB 0
+if lt fd 0
+ret -1
+end
+for i ulong 4
+put one_buf i 0
+end
+put one_buf 0 1
+ro = sockopt int fd 1 2 one_buf 0 4
+for i ulong 16
+put sin_buf i 0
+end
+put sin_buf 0 2
+put sin_buf 2 uchar shr port 8
+put sin_buf 3 uchar and port 255
+r = bind int fd sin_buf 0 16
+if ne r 0
+c = fclose int fd
+ret -2
+end
+put sin_buf 4 uchar and shr peer_ip 24 255
+put sin_buf 5 uchar and shr peer_ip 16 255
+put sin_buf 6 uchar and shr peer_ip 8 255
+put sin_buf 7 uchar and peer_ip 255
+r2 = connect int fd sin_buf 0 16
+if ne r2 0
+c = fclose int fd
+ret -3
+end
+ret int fd
+end
+
+fn arg_hex32 idx ulong to ulong
+n = argread idx argb 0 63
+if ne n 8
+ret 0
+end
+acc = ulong 0
+for i ulong 8
+nib = hex_nib ulong get argb i
+if gt nib 15
+ret 0
+end
+acc = or shl acc 4 nib
+end
+ret acc
+end
+
+fn handle_udp_frame ufd int to bool
+raddr = rx_r64 0
+seq = rx_r64 8
+mask_fl = rx_r64 16
+if ne and mask_fl FLAG_REPLY 0
+ret false
+end
+arg0 = rx_r64 24
+arg1 = rx_r64 32
+set_meta raddr seq mask_fl arg0 arg1
+status = ST_VERB_ERR
+out_val = ulong 0
+m = and mask_fl MASK_LOW
+if eq verify_aperture_tag_meta rx_r64 40 rx_r64 48 false
+status = ST_CAP_DENY
+put st_cap_deny 0 add get st_cap_deny 0 1
+else
+if eq rkey_check raddr m false
+status = ST_RKEY_DENY
+put st_rkey_deny 0 add get st_rkey_deny 0 1
+else
+v = raddr_verb raddr
+if eq v VERB_OFFER
+if bb_cas_offer_word arg0 arg1
+status = ST_OK
+out_val = get bb_lattice and arg0 16383
+put st_ok 0 add get st_ok 0 1
+else
+status = ST_CAS_REJECT
+out_val = get bb_lattice and arg0 16383
+put st_cas_rej 0 add get st_cas_rej 0 1
+end
+else
+if eq v VERB_BASIS
+if graft_nvfp4_row raddr m and arg0 255 shr arg0 8
+status = ST_OK
+out_val = ulong get basis_ver raddr_slot raddr
+put st_graft_ok 0 add get st_graft_ok 0 1
+else
+status = ST_RKEY_DENY
+put st_rkey_deny 0 add get st_rkey_deny 0 1
+end
+end
+end
+end
+end
+set_meta raddr seq or m FLAG_REPLY status out_val
+if eq m 7
+set_keys KEY_BASIS_0 KEY_BASIS_1 0
+else
+set_keys KEY_OFFER_0 KEY_OFFER_1 0
+end
+build_tx_frame_meta
+wr = write int ufd tx_frame 14 PAYLOAD_LEN
+ret true
+end
+
+fn set_pfd slot ulong fd int to void
+off = mul slot 8
+u = ulong fd
+put pfd_buf off uchar and u 255
+put pfd_buf add off 1 uchar and shr u 8 255
+put pfd_buf add off 2 uchar and shr u 16 255
+put pfd_buf add off 3 uchar and shr u 24 255
+put pfd_buf add off 4 1
+put pfd_buf add off 5 0
+put pfd_buf add off 6 0
+put pfd_buf add off 7 0
+end
+
+fn run_fabric ifindex ulong peer_ip ulong port ulong max_frames ulong to int
+lfd = open_l2_sock ifindex
+if lt lfd 0
+ret 71
+end
+ufd = open_udp_sock peer_ip port
+if lt ufd 0
+c0 = fclose int lfd
+ret 72
+end
+ostr s_fab_start
+odec ifindex
+ostr s_nl
+oflush
+
+handled = ulong 0
+while lt handled max_frames bound 1000000
+set_pfd 0 lfd
+set_pfd 1 ufd
+w = pollfds pfd_buf 0 16 30000000000
+if le w 0
+break
+end
+if ne get pfd_buf 6 0
+n = read int lfd rx_frame 0 2048
+if is_rx_88b5 n
+if handle_one_frame lfd
+put st_l2_rx 0 add get st_l2_rx 0 1
+handled = add handled 1
+end
+end
+end
+if ne get pfd_buf 14 0
+nu = read int ufd rx_frame 0 2048
+if ge nu long PAYLOAD_LEN
+if handle_udp_frame ufd
+put st_udp_rx 0 add get st_udp_rx 0 1
+handled = add handled 1
+end
+end
+end
+end
+
+c1 = fclose int lfd
+c2 = fclose int ufd
+ostr s_fab_done
+odec handled
+ostr s_l2_c
+odec get st_l2_rx 0
+ostr s_udp_c
+odec get st_udp_rx 0
+ostr s_ok
+odec get st_ok 0
+ostr s_cas_rej
+odec get st_cas_rej 0
+ostr s_rkey
+odec get st_rkey_deny 0
+ostr s_cap
+odec get st_cap_deny 0
+ostr s_graft
+odec get st_graft_ok 0
+ostr s_nl
+oflush
+ret 0
+end
+
 fn main to int
 if le argcnt 1
 ret run_selftest
@@ -781,6 +978,13 @@ if and ge argcnt 4 arg_eq 1 c_serve
 ifidx = arg_u64 2
 maxf = arg_u64 3
 ret run_serve ifidx maxf
+end
+if and ge argcnt 6 arg_eq 1 c_fabric
+ifidx = arg_u64 2
+pip = arg_hex32 3
+uport = arg_u64 4
+maxf = arg_u64 5
+ret run_fabric ifidx pip uport maxf
 end
 if and ge argcnt 6 arg_eq 1 c_soak
 ifidx = arg_u64 2
