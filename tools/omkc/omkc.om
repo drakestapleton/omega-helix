@@ -13,6 +13,7 @@ note   omkc gate   <basis.omk> <in.omkp>                 -- O(1) ingress firewal
 const OMK_MAX_IN   ulong 1048576
 const OMK_MAX_MOT  ulong 512
 const OMK_MIN_FREQ ulong 3
+const OMK_MAX_SPAN ulong 1024
 
 global inbuf   uchar 1048576
 global outbuf  uchar 1048576
@@ -20,6 +21,7 @@ global seq_a   ushort 1048576
 global seq_b   ushort 1048576
 global mot_a   ushort 512
 global mot_b   ushort 512
+global span_len ushort 1024
 global pcnt    uint 1048576
 global pmark   uint 1048576
 global pgen    uint 1
@@ -258,6 +260,7 @@ for i ulong lim bound 1048576
 a = ulong get seq_a i
 b = ulong get seq_a add i 1
 if and ne a 0 ne b 0
+if le add ulong get span_len a ulong get span_len b OMK_MAX_SPAN
 k = or shl a 10 b
 if ne get pmark k g
 put pmark k g
@@ -268,6 +271,7 @@ put pcnt k c
 if gt c best_c
 best_c = c
 best_p = k
+end
 end
 end
 end
@@ -328,7 +332,20 @@ end
 ret pos
 end
 
+fn omk_init_spans to void
+for s ulong 256 bound 257
+put span_len s ushort 1
+end
+end
+
+fn omk_set_span tid ulong pa ulong pb ulong to void
+sa = ulong get span_len pa
+sb = ulong get span_len pb
+put span_len tid ushort add sa sb
+end
+
 fn omk_pack_mem in_n ulong to ulong
+omk_init_spans
 for i ulong in_n bound 1048576
 put seq_a i ushort get inbuf i
 end
@@ -345,6 +362,7 @@ pb = and pk 1023
 put mot_a nm ushort pa
 put mot_b nm ushort pb
 tid = ushort add 256 nm
+omk_set_span ulong tid pa pb
 cur_n = omk_apply_pair cur_n pa pb tid
 nm = add nm 1
 end
