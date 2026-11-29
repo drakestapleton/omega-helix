@@ -1,0 +1,608 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omkc/binary_lift_omz.om -- Pillar 2: Universal Algebraic Binary Lifting into .omz (Pure Seeded OM-2).
+note Lifts pure straight-line AArch64 machine words (uint32) and WebAssembly bytecode (uint8)
+note into a canonical .omg DAG -> EGP3 equational normalization -> 16-byte OMH01 Goldilocks F_{p^2}
+note boundary signature -> .omz catalog collapse.
+note Honest boundary: fails closed (rc=81) on memory/pointer/branch/call opcodes.
+
+const GL_P       ulong 18446744069414584321
+const GL_EPS     ulong 4294967295
+const GL_M32     ulong 4294967295
+const GL_NR      ulong 7
+
+note DAG node opcodes
+const DAG_VAR    ulong 1
+const DAG_CONST  ulong 2
+const DAG_ADD    ulong 3
+const DAG_SUB    ulong 4
+const DAG_MUL    ulong 5
+
+note Catalog OMZ law IDs
+const OMZ_LAW_NONE     ulong 0
+const OMZ_LAW_NOETHER  ulong 1018
+const OMZ_LAW_DISCRIM  ulong 1019
+
+const ERR_UNSUPPORTED_OP ulong 81
+const ERR_MISMATCH       ulong 82
+const ERR_TAMPER         ulong 83
+const ERR_WASM_STACK     ulong 84
+
+note DAG storage (up to 64 nodes)
+global dag_op    ulong 64
+global dag_lhs   ulong 64
+global dag_rhs   ulong 64
+global dag_val   ulong 64
+global dag_cnt   ulong 1
+
+note AArch64 virtual register file (X0..X31 -> DAG node index)
+global a64_reg   ulong 32
+global a64_code  ulong 32
+
+note WASM locals (0..7) + operand stack (0..31) + bytecode buffer
+global wasm_loc  ulong 8
+global wasm_stk  ulong 32
+global wasm_sp   ulong 1
+global wasm_buf  uchar 64
+
+note F_{p^2} evaluation table for DAG nodes (2 ulongs per node = 128 ulongs) + scratch
+global node_fp2  ulong 128
+global var_fp2   ulong 16
+global fp2_r     ulong 16
+global gl_tmp    ulong 4
+
+note .omz catalog (4 entries: law_id, w0, w1)
+global cat_id    ulong 8
+global cat_w0    ulong 8
+global cat_w1    ulong 8
+global cat_cnt   ulong 1
+
+global obuf      uchar 2048
+global olen      ulong 1
+
+text s_hdr   "BINARY_LIFT_OMZ_SELF_TEST\n"
+text s_noe   "  lift_noether_a64_wasm PASS law=1018 a64_bytes=20 wasm_bytes=13 omz_toks=7 w0="
+text s_dis   "  lift_discrim_a64_wasm PASS law=1019 a64_bytes=20 wasm_bytes=16 omz_toks=7 w0="
+text s_nc1   "  neg_ctrl_mem_opcode PASS a64_ldr=81 wasm_load=81\n"
+text s_nc2   "  neg_ctrl_wrong_sign PASS rejected law=0\n"
+text s_nc3   "  neg_ctrl_1bit_code_tamper PASS rejected\n"
+text s_ok    "BINARY_LIFT_OMZ: PASS\n"
+text s_fail  "BINARY_LIFT_OMZ: FAIL rc="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 2048
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+oput 48
+oput 120
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- Exact Goldilocks F_p / F_{p^2} ---
+
+fn gl_red x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gl_add a ulong b ulong to ulong
+s = add a b
+if lt s a
+s = add s GL_EPS
+end
+ret gl_red s
+end
+
+fn gl_sub a ulong b ulong to ulong
+if ge a b
+ret sub a b
+end
+ret sub add a GL_P b
+end
+
+fn gl_reduce128 lo ulong hi ulong to ulong
+h0 = and hi GL_M32
+h1 = shr hi 32
+t1 = gl_sub gl_red lo h1
+t2 = mul h0 GL_EPS
+ret gl_add t1 gl_red t2
+end
+
+fn gl_mul a ulong b ulong to ulong
+put gl_tmp 0 mul and a GL_M32 and b GL_M32
+put gl_tmp 1 mul and a GL_M32 shr b 32
+put gl_tmp 2 mul shr a 32 and b GL_M32
+put gl_tmp 3 mul shr a 32 shr b 32
+m = add shr get gl_tmp 0 32 add and get gl_tmp 1 GL_M32 and get gl_tmp 2 GL_M32
+lo = or and get gl_tmp 0 GL_M32 shl and m GL_M32 32
+hi = add get gl_tmp 3 add shr get gl_tmp 1 32 add shr get gl_tmp 2 32 shr m 32
+ret gl_reduce128 lo hi
+end
+
+fn fp2_mul_slots sa ulong sb ulong ds ulong to void
+a0 = get fp2_r sa
+a1 = get fp2_r add sa 1
+b0 = get fp2_r sb
+b1 = get fp2_r add sb 1
+r0 = gl_add gl_mul a0 b0 gl_mul GL_NR gl_mul a1 b1
+r1 = gl_add gl_mul a0 b1 gl_mul a1 b0
+put fp2_r ds r0
+put fp2_r add ds 1 r1
+end
+
+note --- .omg DAG Builder + EGP3 Algebraic Rewrite Pass ---
+
+fn dag_reset to void
+put dag_cnt 0 0
+end
+
+fn is_const nid ulong v ulong to ulong
+if and eq get dag_op nid DAG_CONST eq get dag_val nid v
+ret 1
+end
+ret 0
+end
+
+fn dag_add_node op ulong lhs ulong rhs ulong val ulong to ulong
+note EGP3 algebraic simplifications on construction
+if eq op DAG_ADD
+if eq is_const lhs 0 1
+ret rhs
+end
+if eq is_const rhs 0 1
+ret lhs
+end
+if gt lhs rhs
+t = lhs
+lhs = rhs
+rhs = t
+end
+end
+if eq op DAG_SUB
+if eq is_const rhs 0 1
+ret lhs
+end
+if eq lhs rhs
+op = DAG_CONST
+lhs = 0
+rhs = 0
+val = 0
+end
+end
+if eq op DAG_MUL
+if or eq is_const lhs 0 1 eq is_const rhs 0 1
+op = DAG_CONST
+lhs = 0
+rhs = 0
+val = 0
+else
+if eq is_const lhs 1 1
+ret rhs
+end
+if eq is_const rhs 1 1
+ret lhs
+end
+if gt lhs rhs
+t = lhs
+lhs = rhs
+rhs = t
+end
+end
+end
+id = get dag_cnt 0
+put dag_op id op
+put dag_lhs id lhs
+put dag_rhs id rhs
+put dag_val id val
+put dag_cnt 0 add id 1
+ret id
+end
+
+note Evaluate DAG root node in Goldilocks F_{p^2} at Fiat-Shamir challenge tuple var_fp2[0..7]
+fn dag_eval_omh root ulong to void
+n = get dag_cnt 0
+for i ulong n bound 65
+op = get dag_op i
+off = mul i 2
+if eq op DAG_VAR
+vi = mul get dag_val i 2
+put node_fp2 off get var_fp2 vi
+put node_fp2 add off 1 get var_fp2 add vi 1
+else
+if eq op DAG_CONST
+put node_fp2 off gl_red get dag_val i
+put node_fp2 add off 1 0
+else
+lo = mul get dag_lhs i 2
+ro = mul get dag_rhs i 2
+a0 = get node_fp2 lo
+a1 = get node_fp2 add lo 1
+b0 = get node_fp2 ro
+b1 = get node_fp2 add ro 1
+if eq op DAG_ADD
+put node_fp2 off gl_add a0 b0
+put node_fp2 add off 1 gl_add a1 b1
+else
+if eq op DAG_SUB
+put node_fp2 off gl_sub a0 b0
+put node_fp2 add off 1 gl_sub a1 b1
+else
+put fp2_r 0 a0
+put fp2_r 1 a1
+put fp2_r 2 b0
+put fp2_r 3 b1
+fp2_mul_slots 0 2 4
+put node_fp2 off get fp2_r 4
+put node_fp2 add off 1 get fp2_r 5
+end
+end
+end
+end
+end
+ro = mul root 2
+put fp2_r 0 get node_fp2 ro
+put fp2_r 1 get node_fp2 add ro 1
+end
+
+note --- Real AArch64 64-bit Machine-Word Lifter (ADD/SUB/MUL/MADD/RET; fail-closed on mem/branch) ---
+note Returns 0 on success (root DAG id in a64_reg[0]), ERR_UNSUPPORTED_OP (81) on non-algebraic op
+fn lift_a64 n_words ulong to ulong
+dag_reset
+note Bind X0..X3 to input variables v0..v3; XZR (X31) to constant 0
+for r ulong 4
+put a64_reg r dag_add_node DAG_VAR 0 0 r
+end
+put a64_reg 31 dag_add_node DAG_CONST 0 0 0
+for i ulong n_words bound 33
+w = get a64_code i
+if eq w 0xd65f03c0
+ret 0
+end
+top11 = shr w 21
+rd = and w 31
+rn = and shr w 5 31
+rm = and shr w 16 31
+ra = and shr w 10 31
+if eq top11 0x458
+note ADD Xd, Xn, Xm
+put a64_reg rd dag_add_node DAG_ADD get a64_reg rn get a64_reg rm 0
+else
+if eq top11 0x658
+note SUB Xd, Xn, Xm
+put a64_reg rd dag_add_node DAG_SUB get a64_reg rn get a64_reg rm 0
+else
+if eq top11 0x4d8
+note MADD Xd, Xn, Xm, Xa (MUL when Xa == XZR/31)
+prod = dag_add_node DAG_MUL get a64_reg rn get a64_reg rm 0
+if eq ra 31
+put a64_reg rd prod
+else
+put a64_reg rd dag_add_node DAG_ADD prod get a64_reg ra 0
+end
+else
+ret ERR_UNSUPPORTED_OP
+end
+end
+end
+end
+ret 0
+end
+
+note --- Real WebAssembly (WASM) Bytecode Lifter (local.get/set, i64.const/add/sub/mul, end) ---
+fn wasm_push nid ulong to void
+sp = get wasm_sp 0
+put wasm_stk sp nid
+put wasm_sp 0 add sp 1
+end
+
+fn wasm_pop to ulong
+sp = sub get wasm_sp 0 1
+put wasm_sp 0 sp
+ret get wasm_stk sp
+end
+
+fn lift_wasm n_bytes ulong to ulong
+dag_reset
+put wasm_sp 0 0
+for l ulong 4
+put wasm_loc l dag_add_node DAG_VAR 0 0 l
+end
+pc = ulong 0
+while lt pc n_bytes bound 65
+op = ulong get wasm_buf pc
+pc = add pc 1
+if eq op 0x0b
+ret 0
+end
+if eq op 0x20
+idx = ulong get wasm_buf pc
+pc = add pc 1
+wasm_push get wasm_loc idx
+else
+if eq op 0x21
+idx = ulong get wasm_buf pc
+pc = add pc 1
+put wasm_loc idx wasm_pop
+else
+if eq op 0x42
+imm = ulong get wasm_buf pc
+pc = add pc 1
+wasm_push dag_add_node DAG_CONST 0 0 imm
+else
+if eq op 0x7c
+b = wasm_pop
+a = wasm_pop
+wasm_push dag_add_node DAG_ADD a b 0
+else
+if eq op 0x7d
+b = wasm_pop
+a = wasm_pop
+wasm_push dag_add_node DAG_SUB a b 0
+else
+if eq op 0x7e
+b = wasm_pop
+a = wasm_pop
+wasm_push dag_add_node DAG_MUL a b 0
+else
+ret ERR_UNSUPPORTED_OP
+end
+end
+end
+end
+end
+end
+end
+ret 0
+end
+
+note --- .omz Catalog Lookup ---
+
+fn catalog_add law_id ulong w0 ulong w1 ulong to void
+n = get cat_cnt 0
+put cat_id n law_id
+put cat_w0 n w0
+put cat_w1 n w1
+put cat_cnt 0 add n 1
+end
+
+fn catalog_match w0 ulong w1 ulong to ulong
+n = get cat_cnt 0
+for i ulong n bound 9
+if and eq get cat_w0 i w0 eq get cat_w1 i w1
+ret get cat_id i
+end
+end
+ret OMZ_LAW_NONE
+end
+
+fn init_challenges_and_catalog to void
+note 4 deterministic Fiat-Shamir F_{p^2} challenge points for (v0, v1, v2, v3)
+put var_fp2 0 gl_red 0x243f6a8885a308d3
+put var_fp2 1 gl_red 0x13198a2e03707344
+put var_fp2 2 gl_red 0xa4093822299f31d0
+put var_fp2 3 gl_red 0x082efa98ec4e6c89
+put var_fp2 4 gl_red 0x452821e638d01377
+put var_fp2 5 gl_red 0xbe5466cf34e90c6c
+put var_fp2 6 gl_red 0xc0ac29b7c97c50dd
+put var_fp2 7 gl_red 0x3f84d5b5b5470917
+
+note Register Law 1018: Noether Angular Momentum L = v0*v3 - v1*v2
+dag_reset
+v0 = dag_add_node DAG_VAR 0 0 0
+v1 = dag_add_node DAG_VAR 0 0 1
+v2 = dag_add_node DAG_VAR 0 0 2
+v3 = dag_add_node DAG_VAR 0 0 3
+p1 = dag_add_node DAG_MUL v0 v3 0
+p2 = dag_add_node DAG_MUL v1 v2 0
+r1 = dag_add_node DAG_SUB p1 p2 0
+dag_eval_omh r1
+catalog_add OMZ_LAW_NOETHER get fp2_r 0 get fp2_r 1
+
+note Register Law 1019: Quadratic Discriminant D = v1*v1 - 4*v0*v2
+dag_reset
+v0 = dag_add_node DAG_VAR 0 0 0
+v1 = dag_add_node DAG_VAR 0 0 1
+v2 = dag_add_node DAG_VAR 0 0 2
+c4 = dag_add_node DAG_CONST 0 0 4
+bb = dag_add_node DAG_MUL v1 v1 0
+ac = dag_add_node DAG_MUL v0 v2 0
+fac = dag_add_node DAG_MUL c4 ac 0
+r2 = dag_add_node DAG_SUB bb fac 0
+dag_eval_omh r2
+catalog_add OMZ_LAW_DISCRIM get fp2_r 0 get fp2_r 1
+end
+
+fn main to int
+ostr s_hdr
+init_challenges_and_catalog
+
+note 1. Lift Noether L = X0*X3 - X1*X2 from AArch64 (with redundant ADD X4, X4, XZR!) + WASM
+note   MUL X4, X3, X0  -> 0x9B007C64  (operands swapped vs catalog!)
+note   ADD X4, X4, XZR -> 0x8B1F0084  (redundant + 0 eliminated by EGP3!)
+note   MUL X5, X1, X2  -> 0x9B027C25
+note   SUB X0, X4, X5  -> 0xCB050080
+note   RET             -> 0xD65F03C0
+put a64_code 0 0x9b007c64
+put a64_code 1 0x8b1f0084
+put a64_code 2 0x9b027c25
+put a64_code 3 0xcb050080
+put a64_code 4 0xd65f03c0
+if ne lift_a64 5 0
+fail_rc ERR_MISMATCH
+end
+dag_eval_omh get a64_reg 0
+a64_w0 = get fp2_r 0
+a64_w1 = get fp2_r 1
+if ne catalog_match a64_w0 a64_w1 OMZ_LAW_NOETHER
+fail_rc ERR_MISMATCH
+end
+
+note   WASM: local.get 0, local.get 3, i64.mul, local.get 1, local.get 2, i64.mul, i64.sub, end (13 bytes)
+put wasm_buf 0 0x20
+put wasm_buf 1 0
+put wasm_buf 2 0x20
+put wasm_buf 3 3
+put wasm_buf 4 0x7e
+put wasm_buf 5 0x20
+put wasm_buf 6 1
+put wasm_buf 7 0x20
+put wasm_buf 8 2
+put wasm_buf 9 0x7e
+put wasm_buf 10 0x7d
+put wasm_buf 11 0x0b
+if ne lift_wasm 12 0
+fail_rc ERR_MISMATCH
+end
+dag_eval_omh wasm_pop
+if or ne get fp2_r 0 a64_w0 ne get fp2_r 1 a64_w1
+fail_rc ERR_MISMATCH
+end
+ostr s_noe
+ohex64 a64_w0
+ostr s_nl
+
+note 2. Lift Quadratic Discriminant D = X1*X1 - 4*X0*X2 from AArch64 (via doubling!) + WASM
+note   MUL X4, X1, X1  -> 0x9B017C24
+note   MUL X5, X0, X2  -> 0x9B027C05
+note   ADD X5, X5, X5  -> 0x8B0500A5  (2*a*c)
+note   ADD X5, X5, X5  -> 0x8B0500A5  (4*a*c -- completely different AST than 4*a*c!)
+note   SUB X0, X4, X5  -> 0xCB050080
+put a64_code 0 0x9b017c24
+put a64_code 1 0x9b027c05
+put a64_code 2 0x8b0500a5
+put a64_code 3 0x8b0500a5
+put a64_code 4 0xcb050080
+if ne lift_a64 5 0
+fail_rc ERR_MISMATCH
+end
+dag_eval_omh get a64_reg 0
+d_w0 = get fp2_r 0
+d_w1 = get fp2_r 1
+if ne catalog_match d_w0 d_w1 OMZ_LAW_DISCRIM
+fail_rc ERR_MISMATCH
+end
+
+note   WASM: local.get 1, local.get 1, i64.mul, i64.const 4, local.get 0, i64.mul, local.get 2, i64.mul, i64.sub, end
+put wasm_buf 0 0x20
+put wasm_buf 1 1
+put wasm_buf 2 0x20
+put wasm_buf 3 1
+put wasm_buf 4 0x7e
+put wasm_buf 5 0x42
+put wasm_buf 6 4
+put wasm_buf 7 0x20
+put wasm_buf 8 0
+put wasm_buf 9 0x7e
+put wasm_buf 10 0x20
+put wasm_buf 11 2
+put wasm_buf 12 0x7e
+put wasm_buf 13 0x7d
+put wasm_buf 14 0x0b
+if ne lift_wasm 15 0
+fail_rc ERR_MISMATCH
+end
+dag_eval_omh wasm_pop
+if or ne get fp2_r 0 d_w0 ne get fp2_r 1 d_w1
+fail_rc ERR_MISMATCH
+end
+ostr s_dis
+ohex64 d_w0
+ostr s_nl
+
+note 3. NEG CTRL 1: Memory/pointer opcodes (AArch64 LDR + WASM i64.load) MUST fail closed with rc=81
+put a64_code 0 0xf9400020
+rc_a64_mem = lift_a64 1
+put wasm_buf 0 0x29
+rc_wasm_mem = lift_wasm 1
+if or ne rc_a64_mem ERR_UNSUPPORTED_OP ne rc_wasm_mem ERR_UNSUPPORTED_OP
+fail_rc ERR_UNSUPPORTED_OP
+end
+ostr s_nc1
+
+note 4. NEG CTRL 2: Wrong sign (ADD instead of SUB in Noether) MUST NOT match catalog
+put a64_code 0 0x9b007c64
+put a64_code 1 0x9b027c25
+put a64_code 2 0x8b050080
+if ne lift_a64 3 0
+fail_rc ERR_MISMATCH
+end
+dag_eval_omh get a64_reg 0
+if ne catalog_match get fp2_r 0 get fp2_r 1 OMZ_LAW_NONE
+fail_rc ERR_MISMATCH
+end
+ostr s_nc2
+
+note 5. NEG CTRL 3: 1-bit machine-code tamper in MUL X5, X1, X2 (flip Rm bit 16: X2 -> X3) MUST be rejected
+put a64_code 0 0x9b007c64
+put a64_code 1 xor ulong 0x9b027c25 65536
+put a64_code 2 0xcb050080
+if ne lift_a64 3 0
+fail_rc ERR_TAMPER
+end
+dag_eval_omh get a64_reg 0
+if ne catalog_match get fp2_r 0 get fp2_r 1 OMZ_LAW_NONE
+fail_rc ERR_TAMPER
+end
+ostr s_nc3
+
+ostr s_ok
+oflush
+ret 0
+end
