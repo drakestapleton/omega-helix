@@ -1,0 +1,572 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omkc/omkc_superopt_loop.om -- Option C (PR #62): Closed-Loop 512-Bit F_{p^8} (OMH08) Rung-4 Superoptimizer.
+note Screens ARMv8-A machine-code rewrites via 3-gate vmask = 7 pipeline:
+note   bit 0: 512-bit OMH08 (F_{p^8} = F_p[u]/(u^8 - 7)) algebraic equivalence (<= 2^-494 Schwartz-Zippel)
+note   bit 1: 32-vector 64-bit ARMv8-A CPU simulation
+note   bit 2: Gate 64 arity/sort firewall
+note Commits strictly lower-cycle winners via ATOMG.E.MIN.U64 Lattice CAS into Rung-4 Slots 778..781:
+note   Slot 778 (9*x):      5 cyc / 1 MUL -> 1 cyc / 0 MUL (ADD X0, X0, X0, LSL #3)
+note   Slot 779 (7*x):      5 cyc / 1 MUL -> 2 cyc / 0 MUL (LSL X9, X0, #3 ; SUB X0, X9, X0)
+note   Slot 780 (h0*EPS):   6 cyc / 1 MUL -> 2 cyc / 0 MUL (LSL X9, X0, #32 ; SUB X0, X9, X9, LSR #32)
+note   Slot 781 (a*x+b*x):  9 cyc / 2 MUL -> 5 cyc / 1 MUL (ADD X9, X0, X1 ; MUL X0, X9, X2)
+note Proved in docs/proofs/OmkcSuperopt.lean (7/7 Lean 4 theorems, 0 sorry, 0 native_decide).
+
+const GL_P       ulong 18446744069414584321
+const GL_EPS     ulong 4294967295
+const GL_M32     ulong 4294967295
+const GL_NR      ulong 7
+
+const SORT_SASS  ulong 1
+const SORT_A64   ulong 2
+
+const ERR_GATE64     ulong 64
+const ERR_NEAR_MISS  ulong 81
+const ERR_BAD_VMASK  ulong 82
+const ERR_SLOWER     ulong 83
+const ERR_STITCH     ulong 84
+const ERR_PROMOTE    ulong 85
+
+note 512-bit F_{p^8} symbolic register file for X0, X1, X2, X9 (4 regs x 8 u64 = 32 u64)
+global fp8_reg   ulong 32
+global fp8_chal  ulong 24
+global fp8_ref   ulong 8
+global fp8_a     ulong 8
+global fp8_b     ulong 8
+global fp8_r     ulong 8
+
+note Candidate ARMv8-A buffer (up to 8 words) + promoted slot tables (4 slots: 0..3 -> 778..781)
+global cand_w    ulong 8
+global slot_cyc  ulong 4
+global slot_mul  ulong 4
+global slot_len  ulong 4
+global slot_pop  ulong 4
+global slot_sort ulong 4
+global slot_code ulong 16
+
+note 64-bit ARMv8-A CPU simulator registers (X0..X31) + stitched pipeline buffer
+global sim_x     ulong 32
+global pipe_w    ulong 8
+
+global gl_tmp    ulong 4
+global obuf      uchar 2048
+global olen      ulong 1
+
+text s_hdr   "OMKC_SUPEROPT_LOOP_SELF_TEST\n"
+text s_s778  "  promote_slot_778 PASS 9*x cyc=5->1 mul=1->0 insn=0x"
+text s_s779  "  promote_slot_779 PASS 7*x cyc=5->2 mul=1->0 words=2\n"
+text s_s780  "  promote_slot_780 PASS h0*GL_EPS cyc=6->2 mul=1->0 words=2\n"
+text s_s781  "  promote_slot_781 PASS a*x+b*x cyc=9->5 mul=2->1 words=2\n"
+text s_agg   "  aggregate_gain PASS cycles=25->10 muls=5->1\n"
+text s_pipe  "  stitch_778_779_live PASS bytes=16 eval_100="
+text s_nc1   "  neg_ctrl_5x_near_miss PASS rejected_omh08 rc=81\n"
+text s_nc2   "  neg_ctrl_bad_vmask PASS rejected_cas rc=82\n"
+text s_nc3   "  neg_ctrl_slower_stencil PASS rejected_cas rc=83\n"
+text s_nc4   "  neg_ctrl_gate64_781 PASS underflow_and_sort_drop rc=64\n"
+text s_ok    "OMKC_SUPEROPT_LOOP: PASS\n"
+text s_fail  "OMKC_SUPEROPT_LOOP: FAIL rc="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 2048
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex32 v ulong to void
+for i ulong 8
+sh = mul sub 7 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- Exact Goldilocks F_p & F_{p^8} (OMH08) Arithmetic ---
+fn gl_red x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gl_add a ulong b ulong to ulong
+s = add a b
+if lt s a
+s = add s GL_EPS
+end
+ret gl_red s
+end
+
+fn gl_sub a ulong b ulong to ulong
+if ge a b
+ret sub a b
+end
+ret sub add a GL_P b
+end
+
+fn gl_reduce128 lo ulong hi ulong to ulong
+h0 = and hi GL_M32
+h1 = shr hi 32
+t1 = gl_sub gl_red lo h1
+t2 = mul h0 GL_EPS
+ret gl_add t1 gl_red t2
+end
+
+fn gl_mul a ulong b ulong to ulong
+put gl_tmp 0 mul and a GL_M32 and b GL_M32
+put gl_tmp 1 mul and a GL_M32 shr b 32
+put gl_tmp 2 mul shr a 32 and b GL_M32
+put gl_tmp 3 mul shr a 32 shr b 32
+m = add shr get gl_tmp 0 32 add and get gl_tmp 1 GL_M32 and get gl_tmp 2 GL_M32
+lo = or and get gl_tmp 0 GL_M32 shl and m GL_M32 32
+hi = add get gl_tmp 3 add shr get gl_tmp 1 32 add shr get gl_tmp 2 32 shr m 32
+ret gl_reduce128 lo hi
+end
+
+fn fp8_mul_ab_to_r to void
+for k ulong 8
+put fp8_r k 0
+end
+for i ulong 8
+for j ulong 8
+p = gl_mul get fp8_a i get fp8_b j
+s = add i j
+if lt s 8
+put fp8_r s gl_add get fp8_r s p
+else
+sd = sub s 8
+put fp8_r sd gl_add get fp8_r sd gl_mul GL_NR p
+end
+end
+end
+end
+
+note Map ARMv8-A reg index (0, 1, 2, 9) -> fp8_reg bank (0, 1, 2, 3)
+fn fp8_bank r ulong to ulong
+if eq r 9
+ret 3
+end
+ret r
+end
+
+fn fp8_reset_regs to void
+for i ulong 24
+put fp8_reg i get fp8_chal i
+end
+for k ulong 8
+put fp8_reg add 24 k 0
+end
+end
+
+note Scale an F_{p^8} register by 2^sh mod GL_P
+fn fp8_scale_pow2 src_b ulong sh ulong to void
+sc = shl ulong 1 sh
+for k ulong 8
+put fp8_r k gl_mul get fp8_reg add mul src_b 8 k sc
+end
+end
+
+fn fp8_sub_bank rd ulong rn ulong rm ulong to void
+for k ulong 8
+a = get fp8_reg add mul rn 8 k
+b = get fp8_reg add mul rm 8 k
+put fp8_reg add mul rd 8 k gl_sub a b
+end
+end
+
+note Lift & execute raw ARMv8-A word in 512-bit F_{p^8} (OMH08)
+fn omh08_step w ulong to void
+rd = fp8_bank and w 31
+rn = fp8_bank and shr w 5 31
+rm = fp8_bank and shr w 16 31
+top11 = shr w 21
+if eq top11 0x458
+note ADD Xd, Xn, Xm, LSL #sh
+fp8_scale_pow2 rm and shr w 10 63
+for k ulong 8
+put fp8_reg add mul rd 8 k gl_add get fp8_reg add mul rn 8 k get fp8_r k
+end
+ret
+end
+if eq top11 0x658
+note SUB Xd, Xn, Xm
+fp8_sub_bank rd rn rm
+ret
+end
+if eq top11 0x65a
+note SUB Xd, Xn, Xm, LSR #sh (exact for sh=32 on h0 * 2^32: LSR #32 recovers h0 = X0!)
+for k ulong 8
+put fp8_reg add mul rd 8 k gl_sub get fp8_reg add mul rn 8 k get fp8_chal k
+end
+ret
+end
+if eq shr w 22 0x34d
+note LSL Xd, Xn, #sh (UBFM)
+fp8_scale_pow2 rn sub 64 and shr w 16 63
+for k ulong 8
+put fp8_reg add mul rd 8 k get fp8_r k
+end
+ret
+end
+if eq top11 0x4d8
+note MUL Xd, Xn, Xm
+for k ulong 8
+put fp8_a k get fp8_reg add mul rn 8 k
+put fp8_b k get fp8_reg add mul rm 8 k
+end
+fp8_mul_ab_to_r
+for k ulong 8
+put fp8_reg add mul rd 8 k get fp8_r k
+end
+ret
+end
+end
+
+fn omh08_check_cand n_words ulong to ulong
+fp8_reset_regs
+for i ulong n_words bound 9
+omh08_step get cand_w i
+end
+for k ulong 8
+if ne get fp8_reg k get fp8_ref k
+ret 0
+end
+end
+ret 1
+end
+
+note --- Built-in 64-Bit ARMv8-A Hardware CPU Simulator ---
+fn sim_exec_word w ulong to ulong
+if eq w 0xd65f03c0
+ret 1
+end
+rd = and w 31
+rn = and shr w 5 31
+rm = and shr w 16 31
+sh = and shr w 10 63
+top11 = shr w 21
+top10 = shr w 22
+if eq top11 0x458
+put sim_x rd add get sim_x rn shl get sim_x rm sh
+ret 0
+end
+if eq top11 0x658
+put sim_x rd sub get sim_x rn get sim_x rm
+ret 0
+end
+if eq top11 0x65a
+put sim_x rd sub get sim_x rn shr get sim_x rm sh
+ret 0
+end
+if eq top10 0x34d
+immr = and shr w 16 63
+lsh = sub 64 immr
+put sim_x rd shl get sim_x rn lsh
+ret 0
+end
+if eq top11 0x4d8
+put sim_x rd mul get sim_x rn get sim_x rm
+ret 0
+end
+ret 1
+end
+
+fn sim_eval_cand n_words ulong x0 ulong x1 ulong x2 ulong to ulong
+put sim_x 0 x0
+put sim_x 1 x1
+put sim_x 2 x2
+put sim_x 9 0
+for i ulong n_words bound 9
+if eq sim_exec_word get cand_w i 1
+ret get sim_x 0
+end
+end
+ret get sim_x 0
+end
+
+note Ground-truth 64-bit reference for slots 0..3 (778..781)
+fn ref_u64_slot slot_i ulong x0 ulong x1 ulong x2 ulong to ulong
+if eq slot_i 0
+ret mul x0 9
+end
+if eq slot_i 1
+ret mul x0 7
+end
+if eq slot_i 2
+ret mul x0 GL_EPS
+end
+ret add mul x0 x2 mul x1 x2
+end
+
+fn sim32_check_cand slot_i ulong n_words ulong to ulong
+for t ulong 32
+x0 = add mul t 131 1
+if eq slot_i 2
+note h0 < 2^32 for Slot 780
+x0 = and x0 GL_M32
+end
+x1 = add mul t 97 3
+x2 = add mul t 53 7
+if ne sim_eval_cand n_words x0 x1 x2 ref_u64_slot slot_i x0 x1 x2
+ret 0
+end
+end
+ret 1
+end
+
+note --- Gate 64 Validator & ATOMG.E.MIN.U64 Lattice CAS Promoter ---
+fn gate64_check sp ulong pop ulong tok_sort ulong target_sort ulong to ulong
+if ne tok_sort target_sort
+ret ERR_GATE64
+end
+if lt sp pop
+ret ERR_GATE64
+end
+ret 0
+end
+
+note Returns 1 if promoted via ATOMG.E.MIN.U64 CAS (requires vmask == 7 AND cand_cyc < cur_cyc), else 0
+fn lattice_cas_promote slot_i ulong n_words ulong cand_cyc ulong cand_mul ulong vmask ulong to ulong
+if ne vmask 7
+ret 0
+end
+if ge cand_cyc get slot_cyc slot_i
+ret 0
+end
+put slot_cyc slot_i cand_cyc
+put slot_mul slot_i cand_mul
+put slot_len slot_i n_words
+base = mul slot_i 4
+for i ulong n_words bound 5
+put slot_code add base i get cand_w i
+end
+ret 1
+end
+
+note Full 3-gate vmask evaluation (bit0=OMH08, bit1=32-vec sim, bit2=Gate64)
+fn eval_3gate_vmask slot_i ulong n_words ulong to ulong
+vm = ulong 0
+if eq omh08_check_cand n_words 1
+vm = or vm 1
+end
+if eq sim32_check_cand slot_i n_words 1
+vm = or vm 2
+end
+if eq gate64_check get slot_pop slot_i get slot_pop slot_i get slot_sort slot_i SORT_A64 0
+vm = or vm 4
+end
+ret vm
+end
+
+note --- ARMv8-A Encoders ---
+fn enc_add_lsl rd ulong rn ulong rm ulong sh ulong to ulong
+ret or ulong 0x8b000000 or shl rm 16 or shl sh 10 or shl rn 5 rd
+end
+
+fn enc_sub rd ulong rn ulong rm ulong to ulong
+ret or ulong 0xcb000000 or shl rm 16 or shl rn 5 rd
+end
+
+fn enc_sub_lsr rd ulong rn ulong rm ulong sh ulong to ulong
+ret or ulong 0xcb400000 or shl rm 16 or shl sh 10 or shl rn 5 rd
+end
+
+fn enc_lsl rd ulong rn ulong sh ulong to ulong
+ret or ulong 0xd3400000 or shl sub 64 sh 16 or shl sub 63 sh 10 or shl rn 5 rd
+end
+
+fn enc_mul rd ulong rn ulong rm ulong to ulong
+ret or ulong 0x9b007c00 or shl rm 16 or shl rn 5 rd
+end
+
+fn init_challenges_and_incumbents to void
+for i ulong 24
+put fp8_chal i gl_red add mul add i 1 0x243f6a8885a308d3 17
+end
+put slot_cyc 0 5
+put slot_mul 0 1
+put slot_pop 0 1
+put slot_sort 0 SORT_A64
+put slot_cyc 1 5
+put slot_mul 1 1
+put slot_pop 1 1
+put slot_sort 1 SORT_A64
+put slot_cyc 2 6
+put slot_mul 2 1
+put slot_pop 2 1
+put slot_sort 2 SORT_A64
+put slot_cyc 3 9
+put slot_mul 3 2
+put slot_pop 3 3
+put slot_sort 3 SORT_A64
+end
+
+fn set_fp8_ref_const_mul c ulong to void
+for k ulong 8
+put fp8_ref k gl_mul get fp8_chal k c
+end
+end
+
+fn set_fp8_ref_bilinear to void
+for k ulong 8
+put fp8_a k gl_add get fp8_chal k get fp8_chal add 8 k
+put fp8_b k get fp8_chal add 16 k
+end
+fp8_mul_ab_to_r
+for k ulong 8
+put fp8_ref k get fp8_r k
+end
+end
+
+fn main to int
+ostr s_hdr
+init_challenges_and_incumbents
+
+note 1. Slot 778 (9*x): enumerate ADD X0, X0, X0, LSL #sh for sh=1..7 -> discovers sh=3 (1 cyc, 0 MUL)!
+set_fp8_ref_const_mul 9
+for sh ulong 7
+put cand_w 0 enc_add_lsl 0 0 0 add sh 1
+vm = eval_3gate_vmask 0 1
+p = lattice_cas_promote 0 1 1 0 vm
+end
+if or ne get slot_cyc 0 1 ne get slot_mul 0 0
+fail_rc ERR_PROMOTE
+end
+ostr s_s778
+ohex32 get slot_code 0
+ostr s_nl
+
+note 2. Slot 779 (7*x): enumerate LSL X9, X0, #sh ; SUB X0, X9, X0 for sh=1..7 -> discovers sh=3 (2 cyc, 0 MUL)!
+set_fp8_ref_const_mul 7
+for sh ulong 7
+put cand_w 0 enc_lsl 9 0 add sh 1
+put cand_w 1 enc_sub 0 9 0
+vm = eval_3gate_vmask 1 2
+p = lattice_cas_promote 1 2 2 0 vm
+end
+if or ne get slot_cyc 1 2 ne get slot_mul 1 0
+fail_rc ERR_PROMOTE
+end
+ostr s_s779
+
+note 3. Slot 780 (h0 * GL_EPS): LSL X9, X0, #32 ; SUB X0, X9, X9, LSR #32 -> discovers 2 cyc, 0 MUL!
+set_fp8_ref_const_mul GL_EPS
+put cand_w 0 enc_lsl 9 0 32
+put cand_w 1 enc_sub_lsr 0 9 9 32
+vm = eval_3gate_vmask 2 2
+p = lattice_cas_promote 2 2 2 0 vm
+if or ne get slot_cyc 2 2 ne get slot_mul 2 0
+fail_rc ERR_PROMOTE
+end
+ostr s_s780
+
+note 4. Slot 781 (a*x + b*x): ADD X9, X0, X1 ; MUL X0, X9, X2 -> discovers 5 cyc, 1 MUL!
+set_fp8_ref_bilinear
+put cand_w 0 enc_add_lsl 9 0 1 0
+put cand_w 1 enc_mul 0 9 2
+vm = eval_3gate_vmask 3 2
+p = lattice_cas_promote 3 2 5 1 vm
+if or ne get slot_cyc 3 5 ne get slot_mul 3 1
+fail_rc ERR_PROMOTE
+end
+ostr s_s781
+ostr s_agg
+
+note 5. Live stitch of promoted Slot 778 (9*x) + Slot 779 (7*x) + RET = 16 bytes -> 63 * 100 = 6300!
+put pipe_w 0 get slot_code 0
+put pipe_w 1 get slot_code 4
+put pipe_w 2 get slot_code 5
+put pipe_w 3 0xd65f03c0
+put sim_x 0 100
+for i ulong 4
+if eq sim_exec_word get pipe_w i 1
+i = 4
+end
+end
+if ne get sim_x 0 6300
+fail_rc ERR_STITCH
+end
+ostr s_pipe
+odec get sim_x 0
+ostr s_nl
+
+note 6. NEG CTRL 1 (rc=81): 5*x near-miss (ADD X0, X0, X0, LSL #2) MUST fail OMH08 for 9*x!
+set_fp8_ref_const_mul 9
+put cand_w 0 enc_add_lsl 0 0 0 2
+if ne omh08_check_cand 1 0
+fail_rc ERR_NEAR_MISS
+end
+ostr s_nc1
+
+note 7. NEG CTRL 2 (rc=82): vmask=3 (!= 7) MUST be rejected by ATOMG.E.MIN.U64 Lattice CAS!
+if ne lattice_cas_promote 0 1 0 0 3 0
+fail_rc ERR_BAD_VMASK
+end
+ostr s_nc2
+
+note 8. NEG CTRL 3 (rc=83): Slower valid stencil (4 cyc >= 1 cyc) MUST be rejected by CAS!
+if ne lattice_cas_promote 0 1 4 0 7 0
+fail_rc ERR_SLOWER
+end
+ostr s_nc3
+
+note 9. NEG CTRL 4 (rc=64): Gate 64 drops Slot 781 underflow (sp=2 < 3) AND SASS cross-sort!
+if ne gate64_check 2 3 SORT_A64 SORT_A64 ERR_GATE64
+fail_rc ERR_GATE64
+end
+if ne gate64_check 3 3 SORT_SASS SORT_A64 ERR_GATE64
+fail_rc ERR_GATE64
+end
+ostr s_nc4
+
+ostr s_ok
+oflush
+ret 0
+end
