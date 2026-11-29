@@ -1,47 +1,120 @@
 target a64macos
 om2
 note SPDX-License-Identifier: Apache-2.0
-note omkc_direct.om -- 100% Pure Seeded-OM-2 Rung-4 Motif-Native Stencil Compiler (Zero .om Unpack).
-note Lowers 10-bit .omk streams directly into native AArch64 (4B/insn) and SM121 SASS (16B/insn)
-note binary buffers in O(motifs) with Gate 62/63/64 enforcement:
-note   Gate 62: basis_hash mismatch (SYNC_BASIS required)
-note   Gate 63: invalid verb or out-of-range token
-note   Gate 64: OMKP_ARITY_SORT_DROP (stack underflow / unclosed arity / sort mismatch)
-note Hardware motif slots 768..895 carry pre-verified SM121 SASS stencils (from live 954.34 TFLOP/s Rung 3):
-note   768 = SM121 OMMA.SF.SP.168128 (2:4 Sparse NVFP4 Tensor Core, 0 Monk hazards)
-note   769 = SM121 STG.E.SYS (GPU-initiated RDMA / UAR doorbell write)
-note   770 = SM121 EXIT (clean warp retirement)
-note   771 = AArch64 ADD X0, X0, #1 / RET micro-stencil
+note tools/omkc/omkc_direct.om -- Unified v0.4.1 Rung-4 Motif-Native Stencil Compiler & OMKP Wire Firewall.
+note 100% Pure Seeded OM-2 (zero C, zero .om text unpack, ZERO simulator bloat).
+note
+note Unifies all frozen v0.4.0 Rung-4 hardware motif slots 768..783 behind 24-byte OMKP wire frames:
+note   - Gate 61: truncated (<24B) or corrupted OMKP magic
+note   - Gate 62: canonical Rung-4 basis_hash mismatch (SYNC_BASIS required)
+note   - Gate 63: invalid verb (>4), invalid token count, payload byte mismatch, or unallocated token (<768 or >783)
+note   - Gate 64: OMKP_ARITY_SORT_DROP (stack underflow, stack >5, unclosed final stack != 0, or SASS/A64 sort mismatch)
+note
+note Frozen v0.4.0 Canonical Slot Map (768..783):
+note   768 = TOK_OMMA_SP        (SASS=1, 0->1,    16 B: SM121 OMMA.SF.SP.168128, w0=0x0800747f, 0 Monk hazards)
+note   769 = TOK_STG_SYS        (SASS=1, 1->0,    16 B: SM121 STG.E.SYS / UAR doorbell write)
+note   770 = TOK_SASS_EXT       (SASS=1, 0->0,    16 B: SM121 EXIT 0x0000794d, stall=15)
+note   771 = TOK_A64_INC        (A64=2,  0->0,     8 B: ADD X0, X0, #1 ; RET)
+note   772 = TOK_A64_GL_PROLOG  (A64=2,  0->2,    28 B: pins X16=GL_P, X17=GL_EPS, loads X4=[X1], X5=[X2])
+note   773 = TOK_A64_GL_ADD     (A64=2,  2->1,    20 B: branchless 5-insn canonical Goldilocks add)
+note   774 = TOK_A64_GL_SUB     (A64=2,  2->1,    12 B: branchless 3-insn canonical Goldilocks sub)
+note   775 = TOK_A64_GL_MUL     (A64=2,  2->1,    48 B: branchless 12-insn MUL+UMULH Goldilocks mul)
+note   776 = TOK_A64_GL_SHL_RET (A64=2,  1->0,    56 B: w8=2^24 shift-root + STR X4,[X0] + RET)
+note   777 = TOK_SASS_GL_IMAD   (SASS=1, 1->1,    64 B: 4-insn SM121 IMAD.WIDE.U32 + LOP3 + IADD3.X fold)
+note   778 = TOK_PROM_MUL9      (A64=2,  1->1,     4 B: 1-cycle ADD Xd, Xd, Xd, LSL #3)
+note   779 = TOK_PROM_MUL7      (A64=2,  1->1,     8 B: 2-cycle LSL X9, Xd, #3 ; SUB Xd, X9, Xd)
+note   780 = TOK_PROM_EPS32     (A64=2,  1->1,     8 B: 2-cycle LSL X9, Xd, #32 ; SUB Xd, X9, X9, LSR #32)
+note   781 = TOK_PROM_AXBX      (A64=2,  2->1,     8 B: fused ADD X9, Xlo, Xhi ; MUL Xlo, X9, X3)
+note   782 = TOK_A64_MM3_FP     (A64=2,  0->0,  3732 B: AAPCS64 CSE-73 Rank-23 3x3 Goldilocks MM3, 46 hw muls)
+note   783 = TOK_A64_FP8_S15    (A64=2,  0->0, 10372 B: AAPCS64 15-UMULH Shift-Root Goldilocks F_{p^8}, 30 hw muls)
+note
+note CLI Usage:
+note   omkc_direct                            -- run Gate 61..64 firewall + Slots 768..783 binary emission self-test
+note   omkc_direct compile   <in.omkp> <out>  -- verify 24B OMKP packet via Gates 61..64 & emit raw SASS/A64 binary
+note   omkc_direct emit-fp8  <out.bin>        -- emit raw 10,372B AAPCS64 Slot 783 (a64_fp8_shift15) binary
+note   omkc_direct emit-mm3  <out.bin>        -- emit raw  3,732B AAPCS64 Slot 782 (a64_mm3_cse23) binary
+note   omkc_direct emit-sass <out.bin>        -- emit raw    112B SM121 SASS (768->777->769->770) kernel binary
 
-const TOK_OMMA_SP  ulong 768
-const TOK_STG_SYS  ulong 769
-const TOK_SASS_EXT ulong 770
-const TOK_A64_INC  ulong 771
+const MAX_PKT_BYTES     ulong 65536
+const MAX_OUT_BYTES     ulong 32768
+const GL_M32            ulong 4294967295
 
-note 1024-entry motif arity/sort table: arity_pop (0..3), arity_push (0..1), sort_id (1=SASS, 2=A64, 3=DATA)
-global m_pop      uchar 1024
-global m_push     uchar 1024
-global m_sort     uchar 1024
-note Stitched output binary buffers (zero .om text ever materialized)
-global sass_out   uchar 4096
-global a64_out    uchar 4096
-global tok_stream ushort 1024
-global obuf       uchar 512
-global olen       ulong 1
-global out_lens   ulong 4
+const SORT_SASS         ulong 1
+const SORT_A64          ulong 2
 
-text s_hdr   "OMKC_DIRECT_RUNG4_SELF_TEST\n"
-text s_g64   "  gate64_arity_sort_neg_ctrl PASS code=64\n"
-text s_emit  "  direct_stencil_stitch PASS zero_om_unpack=1 sass_bytes="
-text s_a64   " a64_bytes="
-text s_omma  " omma_w0="
-text s_ok    "OMKC_DIRECT_RUNG4: PASS\n"
-text s_fail  "OMKC_DIRECT_RUNG4: FAIL\n"
-text s_nl    "\n"
+const SLOT_MIN          ulong 768
+const SLOT_MAX          ulong 783
+
+const TOK_OMMA_SP       ulong 768
+const TOK_STG_SYS       ulong 769
+const TOK_SASS_EXT      ulong 770
+const TOK_A64_INC       ulong 771
+const TOK_A64_GL_PROLOG ulong 772
+const TOK_A64_GL_ADD    ulong 773
+const TOK_A64_GL_SUB    ulong 774
+const TOK_A64_GL_MUL    ulong 775
+const TOK_A64_GL_SHL_RT ulong 776
+const TOK_SASS_GL_IMAD  ulong 777
+const TOK_PROM_MUL9     ulong 778
+const TOK_PROM_MUL7     ulong 779
+const TOK_PROM_EPS32    ulong 780
+const TOK_PROM_AXBX     ulong 781
+const TOK_A64_MM3_FP    ulong 782
+const TOK_A64_FP8_S15   ulong 783
+
+const GATE_MAGIC_DROP   int 61
+const GATE_BASIS_DROP   int 62
+const GATE_TOKEN_DROP   int 63
+const GATE_ARITY_DROP   int 64
+
+note 1024-entry motif arity/sort tables
+global m_pop            uchar 1024
+global m_push           uchar 1024
+global m_sort           uchar 1024
+
+note Static packed CSE tables for Slot 782 (`dst | (lhs << 8) | (rhs << 16) | (is_sub << 24)`, lhs=63 -> XZR)
+global mm3_u_steps      uint  19
+global mm3_u_outs       uchar 23
+global mm3_v_steps      uint  20
+global mm3_v_outs       uchar 23
+global mm3_w_steps      uint  34
+global mm3_w_outs       uchar 9
+
+note Wire & Stitched Machine-Code Buffers (zero .om text ever materialized)
+global pkt_buf          uchar 65536
+global sass_out         uchar 32768
+global a64_out          uchar 32768
+global tok_stream       ushort 1024
+global out_lens         ulong 4
+global argb             uchar 512
+global obuf             uchar 1024
+global olen             ulong 1
+
+text s_hdr     "OMKC_DIRECT_RUNG4_UNIFIED_V041\n"
+text s_gates   "  gates_61_62_63_64_neg_ctrls PASS 61=magic 62=basis 63=tok_len 64=arity_sort\n"
+text s_leg     "  direct_stencil_stitch PASS zero_om_unpack=1 sass_bytes="
+text s_a64     " a64_bytes="
+text s_omma    " omma_w0="
+text s_full    "  unified_slots_768_783 PASS sass112="
+text s_f_a64   " a64_pipe="
+text s_f_mm3   " mm3_782="
+text s_f_fp8   " fp8_783="
+text s_f_bh    " basis_hash="
+text s_comp_ok "OMKC_DIRECT_COMPILE PASS sort="
+text s_comp_b  " bytes="
+text s_drop    "OMKC_DIRECT DROP code="
+text s_ok      "OMKC_DIRECT_RUNG4: PASS\n"
+text s_fail    "OMKC_DIRECT_RUNG4: FAIL code="
+text s_nl      "\n"
+
+text c_compile "compile"
+text c_efp8    "emit-fp8"
+text c_emm3    "emit-mm3"
+text c_esass   "emit-sass"
 
 fn oput c uchar to void
 n = get olen 0
-if lt n 512
+if lt n 1024
 put obuf n c
 put olen 0 add n 1
 end
@@ -85,6 +158,20 @@ end
 end
 end
 
+fn ohex64 v ulong to void
+oput 48
+oput 120
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
 fn oflush to void
 n = get olen 0
 if gt n 0
@@ -93,16 +180,218 @@ put olen 0 0
 end
 end
 
-fn sass_w32 off ulong v ulong to void
-for k ulong 4
-put sass_out add off k uchar and shr v mul k 8 255
+fn arg_eq idx ulong s view uchar * to bool
+n = argread idx argb 0 511
+if lt n 0
+ret false
 end
+if ne ulong n len s
+ret false
+end
+for i ulong len s bound 64
+if ne get argb i get s i
+ret false
+end
+end
+ret true
 end
 
-fn a64_w32 off ulong v ulong to void
-for k ulong 4
-put a64_out add off k uchar and shr v mul k 8 255
+fn rd_pkt_file idx ulong to long
+n = argread idx argb 0 511
+if le n 0
+ret neg long 1
 end
+fd = int fopen argb 0 ulong n 0 0
+if lt fd 0
+ret long fd
+end
+tot = ulong 0
+while lt tot MAX_PKT_BYTES bound 256
+r = read fd pkt_buf tot sub MAX_PKT_BYTES tot
+if lt r 0
+c = fclose fd
+ret r
+end
+if eq r 0
+break
+end
+tot = add tot ulong r
+end
+c = fclose fd
+ret long tot
+end
+
+fn wr_bin_file idx ulong nbytes ulong is_sass bool to long
+n = argread idx argb 0 511
+if le n 0
+ret neg long 1
+end
+fd = int fopen argb 0 ulong n 577 420
+if lt fd 0
+ret long fd
+end
+p = ulong 0
+while lt p nbytes bound 256
+r = long 0
+if is_sass
+r = write fd sass_out p sub nbytes p
+else
+r = write fd a64_out p sub nbytes p
+end
+if le r 0
+c = fclose fd
+ret neg long 1
+end
+p = add p ulong r
+end
+c = fclose fd
+ret long nbytes
+end
+
+note ============================================================================
+note 1. Frozen v0.4.0 Slot Table (768..783), Static MM3 CSE Tables & Basis Hash
+note ============================================================================
+
+fn set_slot slot ulong pop_n uchar push_n uchar sort_id uchar to void
+put m_pop slot pop_n
+put m_push slot push_n
+put m_sort slot sort_id
+end
+
+fn init_mm3_static_tables to void
+put mm3_u_steps 0 0x01030009
+put mm3_u_steps 1 0x0104020a
+put mm3_u_steps 2 0x0008070b
+put mm3_u_steps 3 0x0106000c
+put mm3_u_steps 4 0x000a010d
+put mm3_u_steps 5 0x010c070e
+put mm3_u_steps 6 0x000d090f
+put mm3_u_steps 7 0x010b0f10
+put mm3_u_steps 8 0x01090411
+put mm3_u_steps 9 0x00040312
+put mm3_u_steps 10 0x010c3f13
+put mm3_u_steps 11 0x00070614
+put mm3_u_steps 12 0x01050d15
+put mm3_u_steps 13 0x010e1516
+put mm3_u_steps 14 0x01020b17
+put mm3_u_steps 15 0x01080218
+put mm3_u_steps 16 0x010a0519
+put mm3_u_steps 17 0x0105021a
+put mm3_u_steps 18 0x0005041b
+
+put mm3_u_outs 0 16
+put mm3_u_outs 1 9
+put mm3_u_outs 2 4
+put mm3_u_outs 3 17
+put mm3_u_outs 4 18
+put mm3_u_outs 5 0
+put mm3_u_outs 6 14
+put mm3_u_outs 7 19
+put mm3_u_outs 8 20
+put mm3_u_outs 9 22
+put mm3_u_outs 10 7
+put mm3_u_outs 11 23
+put mm3_u_outs 12 24
+put mm3_u_outs 13 2
+put mm3_u_outs 14 11
+put mm3_u_outs 15 25
+put mm3_u_outs 16 26
+put mm3_u_outs 17 27
+put mm3_u_outs 18 1
+put mm3_u_outs 19 5
+put mm3_u_outs 20 3
+put mm3_u_outs 21 6
+put mm3_u_outs 22 8
+
+put mm3_v_steps 0 0x01040109
+put mm3_v_steps 1 0x0005000a
+put mm3_v_steps 2 0x0108060b
+put mm3_v_steps 3 0x0107040c
+put mm3_v_steps 4 0x010a030d
+put mm3_v_steps 5 0x000c060e
+put mm3_v_steps 6 0x01093f0f
+put mm3_v_steps 7 0x000d0910
+put mm3_v_steps 8 0x010b1011
+put mm3_v_steps 9 0x01090012
+put mm3_v_steps 10 0x01000113
+put mm3_v_steps 11 0x01020a14
+put mm3_v_steps 12 0x01050215
+put mm3_v_steps 13 0x01000216
+put mm3_v_steps 14 0x000d0217
+put mm3_v_steps 15 0x010e1718
+put mm3_v_steps 16 0x01060719
+put mm3_v_steps 17 0x000b051a
+put mm3_v_steps 18 0x0108051b
+put mm3_v_steps 19 0x010b3f1c
+
+put mm3_v_outs 0 4
+put mm3_v_outs 1 15
+put mm3_v_outs 2 17
+put mm3_v_outs 3 18
+put mm3_v_outs 4 19
+put mm3_v_outs 5 0
+put mm3_v_outs 6 20
+put mm3_v_outs 7 21
+put mm3_v_outs 8 22
+put mm3_v_outs 9 5
+put mm3_v_outs 10 24
+put mm3_v_outs 11 14
+put mm3_v_outs 12 12
+put mm3_v_outs 13 6
+put mm3_v_outs 14 25
+put mm3_v_outs 15 26
+put mm3_v_outs 16 27
+put mm3_v_outs 17 28
+put mm3_v_outs 18 3
+put mm3_v_outs 19 7
+put mm3_v_outs 20 2
+put mm3_v_outs 21 1
+put mm3_v_outs 22 8
+
+put mm3_w_steps 0 0x000d0517
+put mm3_w_steps 1 0x00040318
+put mm3_w_steps 2 0x000e0b19
+put mm3_w_steps 3 0x0008061a
+put mm3_w_steps 4 0x00110f1b
+put mm3_w_steps 5 0x0017121c
+put mm3_w_steps 6 0x0017001d
+put mm3_w_steps 7 0x00181d1e
+put mm3_w_steps 8 0x00191e1f
+put mm3_w_steps 9 0x00170920
+put mm3_w_steps 10 0x001a2021
+put mm3_w_steps 11 0x001b2122
+put mm3_w_steps 12 0x00020123
+put mm3_w_steps 13 0x00032324
+put mm3_w_steps 14 0x000f2425
+put mm3_w_steps 15 0x00102526
+put mm3_w_steps 16 0x00172627
+put mm3_w_steps 17 0x00050128
+put mm3_w_steps 18 0x00132829
+put mm3_w_steps 19 0x0018292a
+put mm3_w_steps 20 0x00100d2b
+put mm3_w_steps 21 0x00142b2c
+put mm3_w_steps 22 0x001b2c2d
+put mm3_w_steps 23 0x0007062e
+put mm3_w_steps 24 0x000a2e2f
+put mm3_w_steps 25 0x000b2f30
+put mm3_w_steps 26 0x000c3031
+put mm3_w_steps 27 0x00173132
+put mm3_w_steps 28 0x000d0c33
+put mm3_w_steps 29 0x00153334
+put mm3_w_steps 30 0x00193435
+put mm3_w_steps 31 0x00070536
+put mm3_w_steps 32 0x00163637
+put mm3_w_steps 33 0x001a3738
+
+put mm3_w_outs 0 28
+put mm3_w_outs 1 31
+put mm3_w_outs 2 34
+put mm3_w_outs 3 39
+put mm3_w_outs 4 42
+put mm3_w_outs 5 45
+put mm3_w_outs 6 50
+put mm3_w_outs 7 53
+put mm3_w_outs 8 56
 end
 
 fn init_motif_tables to void
@@ -111,55 +400,60 @@ put m_pop i 0
 put m_push i 0
 put m_sort i 0
 end
-note Hardware motif 768: OMMA.SF.SP.168128 (consumes 0, produces 1 SASS tile, sort=1)
-put m_pop TOK_OMMA_SP 0
-put m_push TOK_OMMA_SP 1
-put m_sort TOK_OMMA_SP 1
-note Hardware motif 769: STG.E.SYS (consumes 1 SASS tile, produces 0, sort=1)
-put m_pop TOK_STG_SYS 1
-put m_push TOK_STG_SYS 0
-put m_sort TOK_STG_SYS 1
-note Hardware motif 770: EXIT (consumes 0, produces 0, sort=1)
-put m_pop TOK_SASS_EXT 0
-put m_push TOK_SASS_EXT 0
-put m_sort TOK_SASS_EXT 1
-note Hardware motif 771: AArch64 ADD X0, X0, #1 + RET (sort=2)
-put m_pop TOK_A64_INC 0
-put m_push TOK_A64_INC 0
-put m_sort TOK_A64_INC 2
+set_slot TOK_OMMA_SP       uchar 0 uchar 1 uchar SORT_SASS
+set_slot TOK_STG_SYS       uchar 1 uchar 0 uchar SORT_SASS
+set_slot TOK_SASS_EXT      uchar 0 uchar 0 uchar SORT_SASS
+set_slot TOK_A64_INC       uchar 0 uchar 0 uchar SORT_A64
+set_slot TOK_A64_GL_PROLOG uchar 0 uchar 2 uchar SORT_A64
+set_slot TOK_A64_GL_ADD    uchar 2 uchar 1 uchar SORT_A64
+set_slot TOK_A64_GL_SUB    uchar 2 uchar 1 uchar SORT_A64
+set_slot TOK_A64_GL_MUL    uchar 2 uchar 1 uchar SORT_A64
+set_slot TOK_A64_GL_SHL_RT uchar 1 uchar 0 uchar SORT_A64
+set_slot TOK_SASS_GL_IMAD  uchar 1 uchar 1 uchar SORT_SASS
+set_slot TOK_PROM_MUL9     uchar 1 uchar 1 uchar SORT_A64
+set_slot TOK_PROM_MUL7     uchar 1 uchar 1 uchar SORT_A64
+set_slot TOK_PROM_EPS32    uchar 1 uchar 1 uchar SORT_A64
+set_slot TOK_PROM_AXBX     uchar 2 uchar 1 uchar SORT_A64
+set_slot TOK_A64_MM3_FP    uchar 0 uchar 0 uchar SORT_A64
+set_slot TOK_A64_FP8_S15   uchar 0 uchar 0 uchar SORT_A64
+init_mm3_static_tables
 end
 
-fn gate64_check nt ulong target_sort ulong to int
-note O(1) per-token arity + sort validator (Gate 64: OMKP_ARITY_SORT_DROP)
-sp = ulong 0
-for i ulong nt bound 1024
-t = ulong get tok_stream i
-if ge t 1024
-ret 63
+fn rung4_basis_hash to ulong
+note Deterministic 64-bit FNV-1a over canonical Rung-4 Slots 768..783 metadata
+h = ulong 14695981039346656037
+pr = ulong 1099511628211
+for k ulong 16
+s = add SLOT_MIN k
+h = mul xor h s pr
+h = mul xor h ulong get m_pop s pr
+h = mul xor h ulong get m_push s pr
+h = mul xor h ulong get m_sort s pr
 end
-so = ulong get m_sort t
-if ne so target_sort
-ret 64
+ret h
 end
-po = ulong get m_pop t
-pu = ulong get m_push t
-if lt sp po
-ret 64
+
+note ============================================================================
+note 2. SM121 SASS (16B/insn) & ARMv8-A (4B/insn) Binary Word Emitters
+note ============================================================================
+
+fn sass_w32 off ulong v ulong to void
+for k ulong 4
+put sass_out add off k uchar and shr v mul k 8 255
 end
-sp = add sub sp po pu
 end
-if ne sp 0
-ret 64
+
+fn a64_push_w32 v ulong to void
+pos = get out_lens 1
+if lt add pos 4 MAX_OUT_BYTES
+for k ulong 4
+put a64_out add pos k uchar and shr v mul k 8 255
 end
-ret 0
+put out_lens 1 add pos 4
+end
 end
 
 fn emit_sass_omma off ulong rd ulong ra ulong rb ulong rc ulong to void
-note Verified live SM121 OMMA.SF.SP.168128 encoding (954.34 TFLOP/s on GB10):
-note   w0 = 29823 | (rd << 16) | (ra << 24)
-note   w1 = 1879048192 | rb | (r_esa << 8) | (rsb << 20)
-note   w2 = 343552 | rc
-note   w3 = 0x000fe200 (stall=1, yield, zero Monk hazards)
 w0 = or ulong 29823 or shl rd 16 shl ra 24
 w1 = or ulong 1879048192 rb
 w2 = or ulong 343552 rc
@@ -171,7 +465,6 @@ sass_w32 add off 12 w3
 end
 
 fn emit_sass_stg off ulong to void
-note Verified SM121 STG.E.SYS placeholder stencil (16 B)
 sass_w32 off 0x00000086
 sass_w32 add off 4 0x00000204
 sass_w32 add off 8 0x00000000
@@ -179,11 +472,588 @@ sass_w32 add off 12 0x000fe200
 end
 
 fn emit_sass_exit off ulong to void
-note Verified SM121 EXIT encoding (0x000000000000794d / stall=15)
 sass_w32 off 0x0000794d
 sass_w32 add off 4 0x00000000
 sass_w32 add off 8 0x00000000
 sass_w32 add off 12 0x000fea00
+end
+
+fn emit_sass_gl_imad off ulong rd ulong ra ulong rb ulong to void
+sass_w32 off or ulong 0x00007224 or shl rd 16 shl ra 24
+sass_w32 add off 4 rb
+sass_w32 add off 8 0x000000ff
+sass_w32 add off 12 0x000fe200
+
+sass_w32 add off 16 or ulong 0x00007225 or shl add rd 2 16 shl add ra 1 24
+sass_w32 add off 20 add rb 1
+sass_w32 add off 24 0x00000000
+sass_w32 add off 28 0x000fe200
+
+sass_w32 add off 32 or ulong 0x00007812 shl add rd 4 16
+sass_w32 add off 36 0xffffffff
+sass_w32 add off 40 0x000000c0
+sass_w32 add off 44 0x000fe200
+
+sass_w32 add off 48 or ulong 0x00007210 shl rd 16
+sass_w32 add off 52 add rd 4
+sass_w32 add off 56 0x00000000
+sass_w32 add off 60 0x000fe200
+end
+
+fn enc_ldr64 rt ulong rn ulong idx ulong to ulong
+ret or 0xf9400000 or shl and idx 4095 10 or shl and rn 31 5 and rt 31
+end
+
+fn enc_str64 rt ulong rn ulong idx ulong to ulong
+ret or 0xf9000000 or shl and idx 4095 10 or shl and rn 31 5 and rt 31
+end
+
+fn enc_movz64 rd ulong imm16 ulong hw ulong to ulong
+ret or 0xd2800000 or shl and hw 3 21 or shl and imm16 65535 5 and rd 31
+end
+
+fn enc_movk64 rd ulong imm16 ulong hw ulong to ulong
+ret or 0xf2800000 or shl and hw 3 21 or shl and imm16 65535 5 and rd 31
+end
+
+fn enc_mul64 rd ulong rn ulong rm ulong to ulong
+ret or 0x9b007c00 or shl and rm 31 16 or shl and rn 31 5 and rd 31
+end
+
+fn enc_umulh64 rd ulong rn ulong rm ulong to ulong
+ret or 0x9bc07c00 or shl and rm 31 16 or shl and rn 31 5 and rd 31
+end
+
+fn enc_add_sh rd ulong rn ulong rm ulong sh_t ulong imm6 ulong sflag ulong to ulong
+w = ulong 0x8b000000
+if ne sflag 0
+w = 0xab000000
+end
+w = or w shl and sh_t 3 22
+w = or w shl and rm 31 16
+w = or w shl and imm6 63 10
+w = or w shl and rn 31 5
+ret or w and rd 31
+end
+
+fn enc_sub_sh rd ulong rn ulong rm ulong sh_t ulong imm6 ulong sflag ulong to ulong
+w = ulong 0xcb000000
+if ne sflag 0
+w = 0xeb000000
+end
+w = or w shl and sh_t 3 22
+w = or w shl and rm 31 16
+w = or w shl and imm6 63 10
+w = or w shl and rn 31 5
+ret or w and rd 31
+end
+
+fn enc_lsl64_imm rd ulong rn ulong sh ulong to ulong
+if eq sh 0
+ret enc_add_sh rd rn 31 0 0 0
+end
+immr = and sub 64 sh 63
+imms = and sub 63 sh 63
+ret or 0xd3400000 or shl immr 16 or shl imms 10 or shl and rn 31 5 and rd 31
+end
+
+fn enc_lsr64_imm rd ulong rn ulong sh ulong to ulong
+if eq sh 0
+ret enc_add_sh rd rn 31 0 0 0
+end
+ret or 0xd340fc00 or shl and sh 63 16 or shl and rn 31 5 and rd 31
+end
+
+fn enc_csel64 rd ulong rn ulong rm ulong cond ulong to ulong
+w = ulong 0x9a800000
+w = or w shl and rm 31 16
+w = or w shl and cond 15 12
+w = or w shl and rn 31 5
+ret or w and rd 31
+end
+
+fn emit_a64_prolog_consts to void
+a64_push_w32 enc_movz64 16 1 0
+a64_push_w32 enc_movk64 16 0xffff 2
+a64_push_w32 enc_movk64 16 0xffff 3
+a64_push_w32 enc_movz64 17 0xffff 0
+a64_push_w32 enc_movk64 17 0xffff 1
+end
+
+fn emit_a64_gl_add rd ulong rn ulong rm ulong to void
+a64_push_w32 enc_add_sh 13 rn rm 0 0 1
+a64_push_w32 enc_csel64 14 17 31 2
+a64_push_w32 enc_add_sh 13 13 14 0 0 0
+a64_push_w32 enc_sub_sh 14 13 16 0 0 1
+a64_push_w32 enc_csel64 rd 14 13 2
+end
+
+fn emit_a64_gl_sub rd ulong rn ulong rm ulong to void
+a64_push_w32 enc_sub_sh 13 rn rm 0 0 1
+a64_push_w32 enc_csel64 14 16 31 3
+a64_push_w32 enc_add_sh rd 13 14 0 0 0
+end
+
+fn emit_a64_gl_reduce128 rd ulong rlo ulong rhi ulong to void
+a64_push_w32 enc_sub_sh 13 rlo rhi 1 32 1
+a64_push_w32 enc_csel64 14 17 31 3
+a64_push_w32 enc_sub_sh 13 13 14 0 0 0
+a64_push_w32 enc_lsl64_imm 15 rhi 32
+a64_push_w32 enc_sub_sh 15 15 15 1 32 0
+a64_push_w32 enc_add_sh 13 13 15 0 0 1
+a64_push_w32 enc_csel64 14 17 31 2
+a64_push_w32 enc_add_sh 13 13 14 0 0 0
+a64_push_w32 enc_sub_sh 14 13 16 0 0 1
+a64_push_w32 enc_csel64 rd 14 13 2
+end
+
+fn emit_a64_gl_mul rd ulong rn ulong rm ulong to void
+a64_push_w32 enc_mul64 11 rn rm
+a64_push_w32 enc_umulh64 12 rn rm
+emit_a64_gl_reduce128 rd 11 12
+end
+
+fn emit_a64_gl_shl_small rd ulong rn ulong sh ulong to void
+a64_push_w32 enc_lsl64_imm 11 rn sh
+a64_push_w32 enc_lsr64_imm 12 rn sub 64 sh
+emit_a64_gl_reduce128 rd 11 12
+end
+
+fn emit_a64_gl_shl_k rd ulong rn ulong k_in ulong to void
+k = rem k_in 192
+is_neg = ulong 0
+if ge k 96
+is_neg = 1
+k = sub k 96
+end
+if eq k 0
+if ne is_neg 0
+emit_a64_gl_sub rd 31 rn
+else
+if ne rd rn
+a64_push_w32 enc_add_sh rd rn 31 0 0 0
+end
+end
+ret
+end
+if le k 63
+emit_a64_gl_shl_small rd rn k
+else
+emit_a64_gl_shl_small rd rn 48
+emit_a64_gl_shl_small rd rd sub k 48
+end
+if ne is_neg 0
+emit_a64_gl_sub rd 31 rd
+end
+end
+
+fn emit_a64_gl_mul7 rd ulong rn ulong to void
+emit_a64_gl_shl_small 10 rn 3
+emit_a64_gl_sub rd 10 rn
+end
+
+note ============================================================================
+note 3. Standalone Kernel Stencil Emitters: Slot 782 (MM3) & Slot 783 (Fp8)
+note ============================================================================
+
+fn emit_packed_cse_stage which ulong n_steps ulong base_off ulong to void
+for s ulong n_steps bound 40
+pk = ulong 0
+if eq which 0
+pk = ulong get mm3_u_steps s
+end
+if eq which 1
+pk = ulong get mm3_v_steps s
+end
+if eq which 2
+pk = ulong get mm3_w_steps s
+end
+dst = and pk 255
+lhs = and shr pk 8 255
+rhs = and shr pk 16 255
+iss = and shr pk 24 255
+if eq lhs 63
+a64_push_w32 enc_add_sh 4 31 31 0 0 0
+else
+a64_push_w32 enc_ldr64 4 3 add base_off lhs
+end
+a64_push_w32 enc_ldr64 5 3 add base_off rhs
+if eq iss 1
+emit_a64_gl_sub 6 4 5
+else
+emit_a64_gl_add 6 4 5
+end
+a64_push_w32 enc_str64 6 3 add base_off dst
+end
+end
+
+fn emit_slot_782_mm3_fp to void
+emit_a64_prolog_consts
+for i ulong 9
+a64_push_w32 enc_ldr64 4 1 i
+a64_push_w32 enc_str64 4 3 i
+a64_push_w32 enc_ldr64 5 2 i
+a64_push_w32 enc_str64 5 3 add 64 i
+end
+emit_packed_cse_stage 0 19 0
+emit_packed_cse_stage 1 20 64
+for r ulong 23
+a64_push_w32 enc_ldr64 4 3 ulong get mm3_u_outs r
+a64_push_w32 enc_ldr64 5 3 add 64 ulong get mm3_v_outs r
+emit_a64_gl_mul 6 4 5
+a64_push_w32 enc_str64 6 3 add 128 r
+end
+emit_packed_cse_stage 2 34 128
+for o ulong 9
+a64_push_w32 enc_ldr64 4 3 add 128 ulong get mm3_w_outs o
+a64_push_w32 enc_str64 4 0 o
+end
+a64_push_w32 0xd65f03c0
+end
+
+fn emit_ntt8_fwd_block base_r ulong dst_off ulong to void
+for k ulong 4
+a64_push_w32 enc_ldr64 4 base_r k
+a64_push_w32 enc_ldr64 5 base_r add k 4
+emit_a64_gl_add 6 4 5
+a64_push_w32 enc_str64 6 3 add 49 k
+emit_a64_gl_sub 6 4 5
+a64_push_w32 enc_str64 6 3 add 53 k
+end
+for k ulong 4
+a64_push_w32 enc_ldr64 add 4 k 3 add 49 k
+end
+emit_a64_gl_add 8 4 6
+emit_a64_gl_sub 9 4 6
+emit_a64_gl_add 4 5 7
+a64_push_w32 enc_str64 4 3 49
+emit_a64_gl_sub 5 5 7
+emit_a64_gl_shl_k 5 5 48
+a64_push_w32 enc_str64 5 3 50
+a64_push_w32 enc_ldr64 4 3 49
+a64_push_w32 enc_ldr64 5 3 50
+emit_a64_gl_add 6 8 4
+a64_push_w32 enc_str64 6 3 add dst_off 0
+emit_a64_gl_sub 6 8 4
+a64_push_w32 enc_str64 6 3 add dst_off 4
+emit_a64_gl_add 6 9 5
+a64_push_w32 enc_str64 6 3 add dst_off 2
+emit_a64_gl_sub 6 9 5
+a64_push_w32 enc_str64 6 3 add dst_off 6
+
+for k ulong 4
+a64_push_w32 enc_ldr64 add 4 k 3 add 53 k
+end
+emit_a64_gl_shl_k 5 5 24
+emit_a64_gl_shl_k 6 6 48
+emit_a64_gl_shl_k 7 7 72
+emit_a64_gl_add 8 4 6
+emit_a64_gl_sub 9 4 6
+emit_a64_gl_add 4 5 7
+emit_a64_gl_sub 5 5 7
+emit_a64_gl_shl_k 5 5 48
+emit_a64_gl_add 6 8 4
+a64_push_w32 enc_str64 6 3 add dst_off 1
+emit_a64_gl_sub 6 8 4
+a64_push_w32 enc_str64 6 3 add dst_off 5
+emit_a64_gl_add 6 9 5
+a64_push_w32 enc_str64 6 3 add dst_off 3
+emit_a64_gl_sub 6 9 5
+a64_push_w32 enc_str64 6 3 add dst_off 7
+end
+
+fn emit_q4_fwd_block base_r ulong q_off ulong to void
+for k ulong 4
+a64_push_w32 enc_ldr64 4 base_r k
+a64_push_w32 enc_ldr64 5 base_r add k 4
+emit_a64_gl_shl_k 5 5 48
+emit_a64_gl_add 4 4 5
+if gt k 0
+emit_a64_gl_shl_k 4 4 mul 12 k
+end
+a64_push_w32 enc_str64 4 3 add 49 k
+end
+for k ulong 4
+a64_push_w32 enc_ldr64 add 4 k 3 add 49 k
+end
+emit_a64_gl_add 8 4 6
+emit_a64_gl_sub 9 4 6
+emit_a64_gl_add 4 5 7
+emit_a64_gl_sub 5 5 7
+emit_a64_gl_shl_k 5 5 48
+emit_a64_gl_add 6 8 4
+a64_push_w32 enc_str64 6 3 add q_off 0
+emit_a64_gl_sub 6 8 4
+a64_push_w32 enc_str64 6 3 add q_off 1
+emit_a64_gl_add 6 9 5
+a64_push_w32 enc_str64 6 3 add q_off 2
+emit_a64_gl_sub 6 9 5
+a64_push_w32 enc_str64 6 3 add q_off 3
+end
+
+fn emit_slot_783_fp8_s15 to void
+emit_a64_prolog_consts
+emit_ntt8_fwd_block 1 0
+emit_ntt8_fwd_block 2 8
+emit_q4_fwd_block 1 32
+emit_q4_fwd_block 2 36
+
+a64_push_w32 enc_ldr64 8 1 0
+a64_push_w32 enc_ldr64 9 2 0
+for j ulong 7
+idx = add j 1
+sh = rem mul idx 36 192
+a64_push_w32 enc_ldr64 4 1 idx
+emit_a64_gl_shl_k 4 4 sh
+emit_a64_gl_add 8 8 4
+a64_push_w32 enc_ldr64 5 2 idx
+emit_a64_gl_shl_k 5 5 sh
+emit_a64_gl_add 9 9 5
+end
+
+emit_a64_gl_mul 8 8 9
+a64_push_w32 enc_str64 8 3 48
+
+a64_push_w32 enc_ldr64 4 1 0
+a64_push_w32 enc_ldr64 5 2 0
+emit_a64_gl_mul 4 4 5
+a64_push_w32 enc_str64 4 3 44
+
+a64_push_w32 enc_ldr64 4 1 7
+a64_push_w32 enc_ldr64 5 2 7
+emit_a64_gl_mul 4 4 5
+a64_push_w32 enc_str64 4 3 45
+
+for k ulong 8
+a64_push_w32 enc_ldr64 4 3 k
+a64_push_w32 enc_ldr64 5 3 add 8 k
+emit_a64_gl_mul 4 4 5
+a64_push_w32 enc_str64 4 3 add 16 k
+end
+
+for k ulong 4
+a64_push_w32 enc_ldr64 4 3 add 32 k
+a64_push_w32 enc_ldr64 5 3 add 36 k
+emit_a64_gl_mul 4 4 5
+a64_push_w32 enc_str64 4 3 add 40 k
+end
+
+a64_push_w32 enc_ldr64 4 3 16
+a64_push_w32 enc_ldr64 5 3 20
+a64_push_w32 enc_ldr64 6 3 18
+a64_push_w32 enc_ldr64 7 3 22
+emit_a64_gl_add 8 4 5
+emit_a64_gl_sub 9 4 5
+emit_a64_gl_add 4 6 7
+emit_a64_gl_sub 5 6 7
+emit_a64_gl_shl_k 5 5 144
+emit_a64_gl_add 6 8 4
+a64_push_w32 enc_str64 6 3 49
+emit_a64_gl_sub 6 8 4
+a64_push_w32 enc_str64 6 3 51
+emit_a64_gl_add 6 9 5
+a64_push_w32 enc_str64 6 3 50
+emit_a64_gl_sub 6 9 5
+a64_push_w32 enc_str64 6 3 52
+
+a64_push_w32 enc_ldr64 4 3 17
+a64_push_w32 enc_ldr64 5 3 21
+a64_push_w32 enc_ldr64 6 3 19
+a64_push_w32 enc_ldr64 7 3 23
+emit_a64_gl_add 8 4 5
+emit_a64_gl_sub 9 4 5
+emit_a64_gl_add 4 6 7
+emit_a64_gl_sub 5 6 7
+emit_a64_gl_shl_k 5 5 144
+emit_a64_gl_add 6 8 4
+a64_push_w32 enc_str64 6 3 53
+emit_a64_gl_sub 6 8 4
+emit_a64_gl_shl_k 6 6 144
+a64_push_w32 enc_str64 6 3 55
+emit_a64_gl_add 6 9 5
+emit_a64_gl_shl_k 6 6 168
+a64_push_w32 enc_str64 6 3 54
+emit_a64_gl_sub 6 9 5
+emit_a64_gl_shl_k 6 6 120
+a64_push_w32 enc_str64 6 3 56
+
+for k ulong 4
+a64_push_w32 enc_ldr64 4 3 add 49 k
+a64_push_w32 enc_ldr64 5 3 add 53 k
+emit_a64_gl_add 6 4 5
+emit_a64_gl_shl_k 6 6 189
+a64_push_w32 enc_str64 6 3 add 24 k
+emit_a64_gl_sub 6 4 5
+emit_a64_gl_shl_k 6 6 189
+a64_push_w32 enc_str64 6 3 add 28 k
+end
+
+for k ulong 4
+a64_push_w32 enc_ldr64 add 4 k 3 add 40 k
+end
+emit_a64_gl_add 8 4 5
+emit_a64_gl_sub 9 4 5
+emit_a64_gl_add 4 6 7
+emit_a64_gl_sub 5 6 7
+emit_a64_gl_shl_k 5 5 144
+emit_a64_gl_add 6 8 4
+emit_a64_gl_shl_k 6 6 190
+a64_push_w32 enc_str64 6 3 49
+emit_a64_gl_sub 6 8 4
+emit_a64_gl_shl_k 6 6 166
+a64_push_w32 enc_str64 6 3 51
+emit_a64_gl_add 6 9 5
+emit_a64_gl_shl_k 6 6 178
+a64_push_w32 enc_str64 6 3 50
+emit_a64_gl_sub 6 9 5
+emit_a64_gl_shl_k 6 6 154
+a64_push_w32 enc_str64 6 3 52
+
+a64_push_w32 enc_ldr64 4 3 44
+a64_push_w32 enc_ldr64 5 3 24
+emit_a64_gl_sub 5 5 4
+a64_push_w32 enc_ldr64 6 3 45
+a64_push_w32 enc_ldr64 7 3 30
+emit_a64_gl_sub 7 7 6
+a64_push_w32 enc_ldr64 8 3 31
+a64_push_w32 enc_str64 8 0 7
+
+emit_a64_gl_mul7 9 5
+emit_a64_gl_add 9 4 9
+a64_push_w32 enc_str64 9 0 0
+emit_a64_gl_mul7 9 6
+emit_a64_gl_add 9 7 9
+a64_push_w32 enc_str64 9 0 6
+
+emit_a64_gl_sub 9 4 5
+a64_push_w32 enc_str64 9 3 53
+emit_a64_gl_sub 9 7 6
+a64_push_w32 enc_str64 9 3 54
+
+a64_push_w32 enc_ldr64 4 3 49
+a64_push_w32 enc_ldr64 5 3 53
+emit_a64_gl_sub 4 4 5
+emit_a64_gl_shl_k 4 4 144
+a64_push_w32 enc_str64 4 3 55
+a64_push_w32 enc_ldr64 5 3 28
+emit_a64_gl_add 6 5 4
+emit_a64_gl_shl_k 6 6 191
+emit_a64_gl_sub 7 5 4
+emit_a64_gl_shl_k 7 7 191
+emit_a64_gl_mul7 7 7
+emit_a64_gl_add 6 6 7
+a64_push_w32 enc_str64 6 0 4
+
+a64_push_w32 enc_ldr64 4 3 51
+a64_push_w32 enc_ldr64 5 3 54
+emit_a64_gl_shl_k 5 5 48
+emit_a64_gl_sub 4 4 5
+a64_push_w32 enc_str64 4 3 56
+a64_push_w32 enc_ldr64 5 3 26
+emit_a64_gl_add 6 5 4
+emit_a64_gl_shl_k 6 6 191
+emit_a64_gl_sub 7 5 4
+emit_a64_gl_shl_k 7 7 191
+emit_a64_gl_mul7 7 7
+emit_a64_gl_add 6 6 7
+a64_push_w32 enc_str64 6 0 2
+
+a64_push_w32 enc_ldr64 4 3 52
+a64_push_w32 enc_ldr64 5 3 31
+emit_a64_gl_shl_k 5 5 48
+emit_a64_gl_sub 4 4 5
+a64_push_w32 enc_str64 4 3 57
+a64_push_w32 enc_ldr64 5 3 27
+emit_a64_gl_add 6 5 4
+emit_a64_gl_shl_k 6 6 191
+emit_a64_gl_sub 7 5 4
+emit_a64_gl_shl_k 7 7 191
+emit_a64_gl_mul7 7 7
+emit_a64_gl_add 6 6 7
+a64_push_w32 enc_str64 6 0 3
+
+a64_push_w32 enc_ldr64 8 3 53
+a64_push_w32 enc_ldr64 4 3 56
+emit_a64_gl_shl_k 4 4 72
+emit_a64_gl_add 8 8 4
+a64_push_w32 enc_ldr64 4 3 57
+emit_a64_gl_shl_k 4 4 108
+emit_a64_gl_add 8 8 4
+a64_push_w32 enc_ldr64 4 3 55
+emit_a64_gl_shl_k 4 4 144
+emit_a64_gl_add 8 8 4
+a64_push_w32 enc_ldr64 4 3 54
+emit_a64_gl_shl_k 4 4 24
+emit_a64_gl_add 8 8 4
+a64_push_w32 enc_ldr64 4 3 31
+emit_a64_gl_shl_k 4 4 60
+emit_a64_gl_add 8 8 4
+
+a64_push_w32 enc_ldr64 4 3 48
+emit_a64_gl_sub 4 4 8
+emit_a64_gl_shl_k 4 4 156
+a64_push_w32 enc_ldr64 5 3 50
+emit_a64_gl_add 6 5 4
+emit_a64_gl_shl_k 6 6 191
+emit_a64_gl_sub 7 5 4
+emit_a64_gl_shl_k 7 7 143
+
+a64_push_w32 enc_ldr64 8 3 25
+emit_a64_gl_add 4 8 6
+emit_a64_gl_shl_k 4 4 191
+emit_a64_gl_sub 5 8 6
+emit_a64_gl_shl_k 5 5 191
+emit_a64_gl_mul7 5 5
+emit_a64_gl_add 4 4 5
+a64_push_w32 enc_str64 4 0 1
+
+a64_push_w32 enc_ldr64 8 3 29
+emit_a64_gl_add 4 8 7
+emit_a64_gl_shl_k 4 4 191
+emit_a64_gl_sub 5 8 7
+emit_a64_gl_shl_k 5 5 191
+emit_a64_gl_mul7 5 5
+emit_a64_gl_add 4 4 5
+a64_push_w32 enc_str64 4 0 5
+
+a64_push_w32 0xd65f03c0
+end
+
+note ============================================================================
+note 4. Gate 64 Arity/Sort Validator & Direct Machine-Code Stitcher (768..783)
+note ============================================================================
+
+fn gate64_check nt ulong target_sort ulong to int
+if or eq nt 0 gt nt 1023
+ret GATE_TOKEN_DROP
+end
+if and ne target_sort SORT_SASS ne target_sort SORT_A64
+ret GATE_TOKEN_DROP
+end
+sp = ulong 0
+for i ulong nt bound 1024
+t = ulong get tok_stream i
+if or lt t SLOT_MIN gt t SLOT_MAX
+ret GATE_TOKEN_DROP
+end
+so = ulong get m_sort t
+if ne so target_sort
+ret GATE_ARITY_DROP
+end
+po = ulong get m_pop t
+pu = ulong get m_push t
+if lt sp po
+ret GATE_ARITY_DROP
+end
+sp = add sub sp po pu
+if gt sp 5
+ret GATE_ARITY_DROP
+end
+end
+if ne sp 0
+ret GATE_ARITY_DROP
+end
+ret 0
 end
 
 fn stitch_direct nt ulong target_sort ulong to int
@@ -192,9 +1062,13 @@ if ne rc 0
 ret rc
 end
 spos = ulong 0
-apos = ulong 0
+put out_lens 0 0
+put out_lens 1 0
+sp = ulong 0
+
 for i ulong nt bound 1024
 t = ulong get tok_stream i
+
 if eq t TOK_OMMA_SP
 emit_sass_omma spos 0 8 16 0
 spos = add spos 16
@@ -207,69 +1081,476 @@ if eq t TOK_SASS_EXT
 emit_sass_exit spos
 spos = add spos 16
 end
+if eq t TOK_SASS_GL_IMAD
+emit_sass_gl_imad spos 4 8 12
+spos = add spos 64
+end
+
 if eq t TOK_A64_INC
-note AArch64: ADD X0, X0, #1 (0x91000400) ; RET (0xd65f03c0)
-a64_w32 apos 0x91000400
-a64_w32 add apos 4 0xd65f03c0
-apos = add apos 8
+a64_push_w32 0x91000400
+a64_push_w32 0xd65f03c0
 end
+if eq t TOK_A64_GL_PROLOG
+emit_a64_prolog_consts
+a64_push_w32 enc_ldr64 4 1 0
+a64_push_w32 enc_ldr64 5 2 0
 end
+if eq t TOK_A64_GL_ADD
+r_lo = add 4 sub sp 2
+r_hi = add 4 sub sp 1
+emit_a64_gl_add r_lo r_lo r_hi
+end
+if eq t TOK_A64_GL_SUB
+r_lo = add 4 sub sp 2
+r_hi = add 4 sub sp 1
+emit_a64_gl_sub r_lo r_lo r_hi
+end
+if eq t TOK_A64_GL_MUL
+r_lo = add 4 sub sp 2
+r_hi = add 4 sub sp 1
+emit_a64_gl_mul r_lo r_lo r_hi
+end
+if eq t TOK_A64_GL_SHL_RT
+emit_a64_gl_shl_small 4 4 24
+a64_push_w32 enc_str64 4 0 0
+a64_push_w32 0xd65f03c0
+end
+if eq t TOK_PROM_MUL9
+r_top = add 4 sub sp 1
+a64_push_w32 enc_add_sh r_top r_top r_top 0 3 0
+end
+if eq t TOK_PROM_MUL7
+r_top = add 4 sub sp 1
+a64_push_w32 enc_lsl64_imm 9 r_top 3
+a64_push_w32 enc_sub_sh r_top 9 r_top 0 0 0
+end
+if eq t TOK_PROM_EPS32
+r_top = add 4 sub sp 1
+a64_push_w32 enc_lsl64_imm 9 r_top 32
+a64_push_w32 enc_sub_sh r_top 9 9 1 32 0
+end
+if eq t TOK_PROM_AXBX
+r_lo = add 4 sub sp 2
+r_hi = add 4 sub sp 1
+a64_push_w32 enc_add_sh 9 r_lo r_hi 0 0 0
+a64_push_w32 enc_mul64 r_lo 9 3
+end
+if eq t TOK_A64_MM3_FP
+emit_slot_782_mm3_fp
+end
+if eq t TOK_A64_FP8_S15
+emit_slot_783_fp8_s15
+end
+
+sp = add sub sp ulong get m_pop t ulong get m_push t
+end
+
 put out_lens 0 spos
-put out_lens 1 apos
+ret 0
+end
+
+note ============================================================================
+note 5. OMKP 24-Byte Wire Packet Packer & O(1) Gate 61/62/63/64 Compiler
+note ============================================================================
+
+fn pkt_w16 off ulong v ulong to void
+put pkt_buf off uchar and v 255
+put pkt_buf add off 1 uchar and shr v 8 255
+end
+
+fn pkt_w32 off ulong v ulong to void
+for k ulong 4
+put pkt_buf add off k uchar and shr v mul k 8 255
+end
+end
+
+fn pkt_w64 off ulong v ulong to void
+for k ulong 8
+put pkt_buf add off k uchar and shr v mul k 8 255
+end
+end
+
+fn pkt_r16 off ulong to ulong
+ret or ulong get pkt_buf off shl ulong get pkt_buf add off 1 8
+end
+
+fn pkt_r32 off ulong to ulong
+v = ulong 0
+for k ulong 4
+v = or v shl ulong get pkt_buf add off k mul k 8
+end
+ret v
+end
+
+fn pkt_r64 off ulong to ulong
+v = ulong 0
+for k ulong 8
+v = or v shl ulong get pkt_buf add off k mul k 8
+end
+ret v
+end
+
+fn omkp_pack_wire_frame nt ulong verb ulong target_sort ulong to ulong
+bh = rung4_basis_hash
+put pkt_buf 0 79
+put pkt_buf 1 77
+put pkt_buf 2 75
+put pkt_buf 3 80
+put pkt_buf 4 uchar verb
+put pkt_buf 5 2
+pkt_w16 6 nt
+pkt_w64 8 bh
+pkt_w32 16 1
+pkt_w32 20 target_sort
+
+pos = ulong 24
+bits = ulong 0
+nb = ulong 0
+for i ulong nt bound 1024
+t = and ulong get tok_stream i 1023
+bits = or bits shl t nb
+nb = add nb 10
+while ge nb 8 bound 4
+put pkt_buf pos uchar and bits 255
+pos = add pos 1
+bits = shr bits 8
+nb = sub nb 8
+end
+end
+if gt nb 0
+put pkt_buf pos uchar and bits 255
+pos = add pos 1
+end
+ret pos
+end
+
+fn omkp_compile_wire_frame pkt_n ulong to int
+if lt pkt_n 24
+ret GATE_MAGIC_DROP
+end
+if or ne ulong get pkt_buf 0 79 ne ulong get pkt_buf 1 77
+ret GATE_MAGIC_DROP
+end
+if or ne ulong get pkt_buf 2 75 ne ulong get pkt_buf 3 80
+ret GATE_MAGIC_DROP
+end
+verb = ulong get pkt_buf 4
+if gt verb 4
+ret GATE_TOKEN_DROP
+end
+nt = pkt_r16 6
+if or eq nt 0 gt nt 1023
+ret GATE_TOKEN_DROP
+end
+if ne pkt_r64 8 rung4_basis_hash
+ret GATE_BASIS_DROP
+end
+rec_sz = ulong 0
+if ne and ulong get pkt_buf 5 1 0
+rec_sz = 32
+end
+pay_bytes = div add mul nt 10 7 8
+if ne pkt_n add 24 add pay_bytes rec_sz
+ret GATE_TOKEN_DROP
+end
+target_sort = pkt_r32 20
+if and ne target_sort SORT_SASS ne target_sort SORT_A64
+ret GATE_TOKEN_DROP
+end
+
+pi = ulong 24
+bits = ulong 0
+nb = ulong 0
+for i ulong nt bound 1024
+while lt nb 10 bound 4
+bits = or bits shl ulong get pkt_buf pi nb
+pi = add pi 1
+nb = add nb 8
+end
+tok = and bits 1023
+bits = shr bits 10
+nb = sub nb 10
+if or lt tok SLOT_MIN gt tok SLOT_MAX
+ret GATE_TOKEN_DROP
+end
+put tok_stream i ushort tok
+end
+
+put out_lens 2 target_sort
+ret stitch_direct nt target_sort
+end
+
+note ============================================================================
+note 6. Deterministic Gate 61..64 & Slots 768..783 Self-Test + Production CLI
+note ============================================================================
+
+fn fail_self code int to int
+ostr s_fail
+odec ulong code
+ostr s_nl
+oflush
+ret code
+end
+
+fn run_selftest to int
+ostr s_hdr
+
+note Gate 61 neg ctrl: corrupted OMKP magic -> 61
+put tok_stream 0 ushort TOK_A64_INC
+plen = omkp_pack_wire_frame 1 4 SORT_A64
+put pkt_buf 0 88
+if ne omkp_compile_wire_frame plen GATE_MAGIC_DROP
+ret fail_self 1
+end
+
+note Gate 62 neg ctrl: wrong basis_hash -> 62
+plen = omkp_pack_wire_frame 1 4 SORT_A64
+put pkt_buf 8 xor get pkt_buf 8 uchar 1
+if ne omkp_compile_wire_frame plen GATE_BASIS_DROP
+ret fail_self 2
+end
+
+note Gate 63 neg ctrl A: out-of-range slot 784 -> 63
+put tok_stream 0 784
+plen = omkp_pack_wire_frame 1 4 SORT_A64
+if ne omkp_compile_wire_frame plen GATE_TOKEN_DROP
+ret fail_self 3
+end
+
+note Gate 63 neg ctrl B: truncated payload byte length -> 63
+put tok_stream 0 ushort TOK_A64_INC
+plen = omkp_pack_wire_frame 1 4 SORT_A64
+if ne omkp_compile_wire_frame sub plen 1 GATE_TOKEN_DROP
+ret fail_self 4
+end
+
+note Gate 64 neg ctrl A: unclosed OMMA tile (missing STG consumer) -> 64
+put tok_stream 0 ushort TOK_OMMA_SP
+put tok_stream 1 ushort TOK_SASS_EXT
+plen = omkp_pack_wire_frame 2 3 SORT_SASS
+if ne omkp_compile_wire_frame plen GATE_ARITY_DROP
+ret fail_self 5
+end
+
+note Gate 64 neg ctrl B: cross-sort injection (A64 slot 771 inside SASS target_sort=1) -> 64
+put tok_stream 0 ushort TOK_A64_INC
+plen = omkp_pack_wire_frame 1 3 SORT_SASS
+if ne omkp_compile_wire_frame plen GATE_ARITY_DROP
+ret fail_self 6
+end
+
+note Gate 64 neg ctrl C: stack underflow on binary Goldilocks MUL slot 775 -> 64
+put tok_stream 0 ushort TOK_A64_GL_MUL
+plen = omkp_pack_wire_frame 1 4 SORT_A64
+if ne omkp_compile_wire_frame plen GATE_ARITY_DROP
+ret fail_self 7
+end
+
+ostr s_gates
+
+note Positive 1: Legacy Rung-4 SASS (768->769->770 = 48 B) + A64 (771 = 8 B), omma_w0 = 0x0800747f
+put tok_stream 0 ushort TOK_OMMA_SP
+put tok_stream 1 ushort TOK_STG_SYS
+put tok_stream 2 ushort TOK_SASS_EXT
+plen = omkp_pack_wire_frame 3 3 SORT_SASS
+if ne omkp_compile_wire_frame plen 0
+ret fail_self 8
+end
+slen_leg = get out_lens 0
+w0 = or ulong get sass_out 0 or shl ulong get sass_out 1 8 or shl ulong get sass_out 2 16 shl ulong get sass_out 3 24
+if or ne slen_leg 48 ne w0 0x0800747f
+ret fail_self 9
+end
+
+put tok_stream 0 ushort TOK_A64_INC
+plen = omkp_pack_wire_frame 1 4 SORT_A64
+if ne omkp_compile_wire_frame plen 0
+ret fail_self 10
+end
+alen_leg = get out_lens 1
+if ne alen_leg 8
+ret fail_self 11
+end
+
+ostr s_leg
+odec slen_leg
+ostr s_a64
+odec alen_leg
+ostr s_omma
+ohex32 w0
+ostr s_nl
+
+note Positive 2: Full SM121 Goldilocks SASS bundle (768 -> 777 -> 769 -> 770 = 112 B)
+put tok_stream 0 ushort TOK_OMMA_SP
+put tok_stream 1 ushort TOK_SASS_GL_IMAD
+put tok_stream 2 ushort TOK_STG_SYS
+put tok_stream 3 ushort TOK_SASS_EXT
+plen = omkp_pack_wire_frame 4 3 SORT_SASS
+if ne omkp_compile_wire_frame plen 0
+ret fail_self 12
+end
+slen_112 = get out_lens 0
+if ne slen_112 112
+ret fail_self 13
+end
+
+note Positive 3: Composable A64 pipeline exercising 772, 773, 774, 775, 778, 779, 780, 781, 776!
+note   772 (sp=2) -> 773 (sp=1) -> 772? Wait: 772 pushes X4, X5 at fixed regs; chain unary/binary cleanly:
+note   772 (sp=2) -> 775 (MUL, sp=1) -> 778 (9*x, sp=1) -> 779 (7*x, sp=1) -> 780 (EPS, sp=1) -> 776 (SHL+RET, sp=0)!
+put tok_stream 0 ushort TOK_A64_GL_PROLOG
+put tok_stream 1 ushort TOK_A64_GL_MUL
+put tok_stream 2 ushort TOK_PROM_MUL9
+put tok_stream 3 ushort TOK_PROM_MUL7
+put tok_stream 4 ushort TOK_PROM_EPS32
+put tok_stream 5 ushort TOK_A64_GL_SHL_RT
+plen = omkp_pack_wire_frame 6 4 SORT_A64
+if ne omkp_compile_wire_frame plen 0
+ret fail_self 14
+end
+alen_pipe = get out_lens 1
+if ne alen_pipe 152
+ret fail_self 15
+end
+
+note Also verify 773 (ADD), 774 (SUB), and 781 (AXBX) via 772 -> 773 -> 776, 772 -> 774 -> 776, 772 -> 781 -> 776
+put tok_stream 0 ushort TOK_A64_GL_PROLOG
+put tok_stream 1 ushort TOK_A64_GL_ADD
+put tok_stream 2 ushort TOK_A64_GL_SHL_RT
+if ne stitch_direct 3 SORT_A64 0
+ret fail_self 16
+end
+put tok_stream 1 ushort TOK_A64_GL_SUB
+if ne stitch_direct 3 SORT_A64 0
+ret fail_self 17
+end
+put tok_stream 1 ushort TOK_PROM_AXBX
+if ne stitch_direct 3 SORT_A64 0
+ret fail_self 18
+end
+
+note Positive 4: Standalone Slot 782 (MM3 CSE-73 Rank-23 = 3,732 B) & Slot 783 (Fp8 Shift-15 = 10,372 B)
+put tok_stream 0 ushort TOK_A64_MM3_FP
+plen = omkp_pack_wire_frame 1 4 SORT_A64
+if ne omkp_compile_wire_frame plen 0
+ret fail_self 19
+end
+alen_mm3 = get out_lens 1
+if ne alen_mm3 3732
+ret fail_self 20
+end
+
+put tok_stream 0 ushort TOK_A64_FP8_S15
+plen = omkp_pack_wire_frame 1 4 SORT_A64
+if ne omkp_compile_wire_frame plen 0
+ret fail_self 21
+end
+alen_fp8 = get out_lens 1
+if ne alen_fp8 10372
+ret fail_self 22
+end
+
+ostr s_full
+odec slen_112
+ostr s_f_a64
+odec alen_pipe
+ostr s_f_mm3
+odec alen_mm3
+ostr s_f_fp8
+odec alen_fp8
+ostr s_f_bh
+ohex64 rung4_basis_hash
+ostr s_nl
+
+ostr s_ok
+oflush
 ret 0
 end
 
 fn main to int
-ostr s_hdr
 init_motif_tables
-note Negative control 1: unclosed OMMA tile (missing STG consumer) -> must drop with Gate 64!
-put tok_stream 0 ushort TOK_OMMA_SP
-put tok_stream 1 ushort TOK_SASS_EXT
-if ne stitch_direct 2 1 64
-ostr s_fail
-oflush
-ret 1
+
+if le argcnt 1
+ret run_selftest
 end
-note Negative control 2: cross-sort injection (AArch64 token inside SASS stream) -> Gate 64!
-put tok_stream 0 ushort TOK_A64_INC
-if ne stitch_direct 1 1 64
-ostr s_fail
-oflush
-ret 2
+
+if and ge argcnt 4 arg_eq 1 c_compile
+pn = rd_pkt_file 2
+if le pn 0
+ret 70
 end
-ostr s_g64
-note Positive control 1: direct .omk -> SM121 SASS stitch (OMMA.SF.SP.168128 -> STG.E.SYS -> EXIT)
-put tok_stream 0 ushort TOK_OMMA_SP
-put tok_stream 1 ushort TOK_STG_SYS
-put tok_stream 2 ushort TOK_SASS_EXT
-if ne stitch_direct 3 1 0
-ostr s_fail
-oflush
-ret 3
-end
-slen = get out_lens 0
-note Positive control 2: direct .omk -> AArch64 stitch
-put tok_stream 0 ushort TOK_A64_INC
-if ne stitch_direct 1 2 0
-ostr s_fail
-oflush
-ret 4
-end
-alen = get out_lens 1
-if or ne slen 48 ne alen 8
-ostr s_fail
-oflush
-ret 5
-end
-w0 = or ulong get sass_out 0 or shl ulong get sass_out 1 8 or shl ulong get sass_out 2 16 shl ulong get sass_out 3 24
-ostr s_emit
-odec slen
-ostr s_a64
-odec alen
-ostr s_omma
-ohex32 w0
+rc = omkp_compile_wire_frame ulong pn
+if ne rc 0
+ostr s_drop
+odec ulong rc
 ostr s_nl
-ostr s_ok
+oflush
+ret rc
+end
+tsort = get out_lens 2
+if eq tsort SORT_SASS
+nb = get out_lens 0
+if le wr_bin_file 3 nb true 0
+ret 70
+end
+ostr s_comp_ok
+odec tsort
+ostr s_comp_b
+odec nb
+ostr s_nl
 oflush
 ret 0
+end
+nb = get out_lens 1
+if le wr_bin_file 3 nb false 0
+ret 70
+end
+ostr s_comp_ok
+odec tsort
+ostr s_comp_b
+odec nb
+ostr s_nl
+oflush
+ret 0
+end
+
+if and ge argcnt 3 arg_eq 1 c_efp8
+put tok_stream 0 ushort TOK_A64_FP8_S15
+rc = stitch_direct 1 SORT_A64
+if ne rc 0
+ret rc
+end
+if le wr_bin_file 2 get out_lens 1 false 0
+ret 70
+end
+ret 0
+end
+
+if and ge argcnt 3 arg_eq 1 c_emm3
+put tok_stream 0 ushort TOK_A64_MM3_FP
+rc = stitch_direct 1 SORT_A64
+if ne rc 0
+ret rc
+end
+if le wr_bin_file 2 get out_lens 1 false 0
+ret 70
+end
+ret 0
+end
+
+if and ge argcnt 3 arg_eq 1 c_esass
+put tok_stream 0 ushort TOK_OMMA_SP
+put tok_stream 1 ushort TOK_SASS_GL_IMAD
+put tok_stream 2 ushort TOK_STG_SYS
+put tok_stream 3 ushort TOK_SASS_EXT
+rc = stitch_direct 4 SORT_SASS
+if ne rc 0
+ret rc
+end
+if le wr_bin_file 2 get out_lens 0 true 0
+ret 70
+end
+ret 0
+end
+
+ret run_selftest
 end
