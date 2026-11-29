@@ -1,0 +1,793 @@
+om2
+note SPDX-License-Identifier: Apache-2.0
+note omk_vault_filter.om -- Pure Seeded-OM-2 OMK01 Vault Stream Filter & /dev/shm Slab Packer.
+note Zero C, zero Python, zero external deps.
+note Modeled on omkc.om with stk=16384 (bound 16384) so large shards never trip exit 104.
+note Usage:
+note   ./omk_vault_filter                                 -- run self-test + negative controls
+note   ./omk_vault_filter <dir> <SHA256SUMS.txt> <slab>   -- unpack, filter .om/Lean, emit 0x00-delimited slab
+
+const OMK_MAX_IN   ulong 2097152
+const OMK_MAX_MOT  ulong 512
+const SUMS_MAX     ulong 2097152
+const STK_CAP      ulong 32768
+
+global inbuf   uchar 2097152
+global outbuf  uchar 2097152
+global fltbuf  uchar 2097152
+global sumbuf  uchar 2097152
+global mot_a   ushort 512
+global mot_b   ushort 512
+global stk     ushort 32768
+global dirb    uchar 512
+global pathb   uchar 1024
+global argb    uchar 512
+global obuf    uchar 512
+global olen    ulong 1
+global gstate  ulong 16
+
+text s_use   "usage: omk_vault_filter [<dir> <SHA256SUMS.txt> <out.slab>]\n"
+text s_st1   "OMK_VAULT_FILTER_SELFTEST PASS kept="
+text s_st2   " refusals=2/2\n"
+text s_stf   "OMK_VAULT_FILTER_SELFTEST FAIL rc="
+text s_ok1   "OMK_VAULT_FILTER PASS shards_ok="
+text s_ok2   " shards_skip="
+text s_ok3   " raw_bytes="
+text s_ok4   " slab_bytes="
+text s_ok5   " records="
+text s_nl    "\n"
+text s_omk   ".omk"
+
+text kw_om2  "om2"
+text kw_tgt  "target "
+text kw_fn   "fn "
+text kw_con  "const "
+text kw_glb  "global "
+text kw_txt  "text "
+text kw_end  "end"
+text kw_ret  "ret "
+text kw_put  "put "
+text kw_if   "if "
+text kw_els  "else"
+text kw_for  "for "
+text kw_whi  "while "
+text kw_not  "note "
+text kw_thm  "theorem "
+text kw_lem  "lemma "
+text kw_def  "def "
+text kw_str  "structure "
+text kw_ind  "inductive "
+text kw_imp  "import "
+text kw_nsp  "namespace "
+text kw_by   "by "
+text kw_exa  "exact "
+text kw_omg  "omega"
+text kw_pas  "PASS "
+text kw_ex0  "exit 0"
+
+text st_sample "om2\nfn add_one x ulong to ulong\n  ret add x 1\nend\nHere is conversational English prose that must be stripped.\n{\"id\":\"noise\",\"content\":\"drop\"}\n-ret sub x 1\n+theorem t_ok : 1 + 1 = 2 := by omega\n"
+
+fn oput c uchar to void
+  n = get olen 0
+  if lt n 512
+    put obuf n c
+    put olen 0 add n 1
+  end
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 256
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    oput get d n
+  end
+end
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    r = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn in_r16 off ulong to ulong
+  lo = ulong get inbuf off
+  hi = ulong get inbuf add off 1
+  ret or lo shl hi 8
+end
+
+fn in_r32 off ulong to ulong
+  v = ulong 0
+  for k ulong 4 bound 5
+    b = ulong get inbuf add off k
+    v = or v shl b mul k 8
+  end
+  ret v
+end
+
+fn omk_parse_hdr in_n ulong to long
+  if lt in_n 16
+    ret neg long 1
+  end
+  if ne ulong get inbuf 0 79
+    ret neg long 2
+  end
+  if ne ulong get inbuf 1 77
+    ret neg long 2
+  end
+  if ne ulong get inbuf 2 75
+    ret neg long 2
+  end
+  if ne ulong get inbuf 3 48
+    ret neg long 2
+  end
+  if ne ulong get inbuf 4 49
+    ret neg long 2
+  end
+  nm = in_r32 8
+  nt = in_r32 12
+  if or gt nm OMK_MAX_MOT gt nt OMK_MAX_IN
+    ret neg long 3
+  end
+  hdr_end = add 16 mul nm 4
+  if gt hdr_end in_n
+    ret neg long 4
+  end
+  for m ulong nm bound 512
+    put mot_a m ushort in_r16 add 16 mul m 4
+    put mot_b m ushort in_r16 add 18 mul m 4
+  end
+  put gstate 0 nm
+  put gstate 1 nt
+  put gstate 2 hdr_end
+  ret long hdr_end
+end
+
+fn omk_expand_tok tok ulong nm ulong out_n_in ulong to long
+  cur_n = out_n_in
+  sp = ulong 1
+  put stk 0 ushort tok
+  while gt sp 0 bound 32768
+    sp = sub sp 1
+    c = ulong get stk sp
+    if lt c 256
+      if ge cur_n OMK_MAX_IN
+        ret neg long 6
+      end
+      put outbuf cur_n uchar c
+      cur_n = add cur_n 1
+    else
+      mi = sub c 256
+      if ge mi nm
+        ret neg long 7
+      end
+      if ge add sp 2 STK_CAP
+        ret neg long 8
+      end
+      put stk sp get mot_b mi
+      put stk add sp 1 get mot_a mi
+      sp = add sp 2
+    end
+  end
+  if gt sp 0
+    ret neg long 9
+  end
+  ret long cur_n
+end
+
+fn omk_unpack_mem in_n ulong to long
+  rc = omk_parse_hdr in_n
+  if lt rc 0
+    ret rc
+  end
+  nm = get gstate 0
+  nt = get gstate 1
+  pi = get gstate 2
+  bits = ulong 0
+  nb = ulong 0
+  cur_n = ulong 0
+  for i ulong nt bound 2097152
+    while lt nb 10 bound 4
+      if ge pi in_n
+        ret neg long 5
+      end
+      bits = or bits shl ulong get inbuf pi nb
+      pi = add pi 1
+      nb = add nb 8
+    end
+    tok = and bits 1023
+    bits = shr bits 10
+    nb = sub nb 10
+    nx = omk_expand_tok tok nm cur_n
+    if lt nx 0
+      ret nx
+    end
+    cur_n = ulong nx
+  end
+  ret long cur_n
+end
+
+fn line_starts s ulong e ulong kw view uchar * to bool
+  kn = len kw
+  if lt sub e s kn
+    ret false
+  end
+  for i ulong kn bound 32
+    if ne get outbuf add s i get kw i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn line_has_bad_ctl s ulong e ulong to bool
+  n = sub e s
+  for i ulong n bound 2048
+    c = get outbuf add s i
+    if eq c uchar 27
+      ret true
+    end
+    if eq c uchar 0
+      ret true
+    end
+  end
+  ret false
+end
+
+fn is_om_kw s ulong e ulong to bool
+  if line_starts s e kw_om2
+    ret true
+  end
+  if line_starts s e kw_tgt
+    ret true
+  end
+  if line_starts s e kw_fn
+    ret true
+  end
+  if line_starts s e kw_con
+    ret true
+  end
+  if line_starts s e kw_glb
+    ret true
+  end
+  if line_starts s e kw_txt
+    ret true
+  end
+  if line_starts s e kw_end
+    ret true
+  end
+  if line_starts s e kw_ret
+    ret true
+  end
+  if line_starts s e kw_put
+    ret true
+  end
+  if line_starts s e kw_if
+    ret true
+  end
+  if line_starts s e kw_els
+    ret true
+  end
+  if line_starts s e kw_for
+    ret true
+  end
+  if line_starts s e kw_whi
+    ret true
+  end
+  if line_starts s e kw_not
+    ret true
+  end
+  ret false
+end
+
+fn is_lean_kw s ulong e ulong to bool
+  if line_starts s e kw_thm
+    ret true
+  end
+  if line_starts s e kw_lem
+    ret true
+  end
+  if line_starts s e kw_def
+    ret true
+  end
+  if line_starts s e kw_str
+    ret true
+  end
+  if line_starts s e kw_ind
+    ret true
+  end
+  if line_starts s e kw_imp
+    ret true
+  end
+  if line_starts s e kw_nsp
+    ret true
+  end
+  if line_starts s e kw_by
+    ret true
+  end
+  if line_starts s e kw_exa
+    ret true
+  end
+  if line_starts s e kw_omg
+    ret true
+  end
+  if line_starts s e kw_pas
+    ret true
+  end
+  if line_starts s e kw_ex0
+    ret true
+  end
+  ret false
+end
+
+fn line_has_assign s ulong e ulong to bool
+  n = sub e s
+  if gt n 160
+    ret false
+  end
+  for i ulong n bound 161
+    if eq get outbuf add s i uchar 61
+      if gt i 0
+        if lt add i 1 n
+          if eq get outbuf sub add s i 1 uchar 32
+            if eq get outbuf add add s i 1 uchar 32
+              ret true
+            end
+          end
+        end
+      end
+    end
+  end
+  ret false
+end
+
+fn line_keep s ulong e ulong to bool
+  if ge s e
+    ret false
+  end
+  if gt sub e s 512
+    ret false
+  end
+  c0 = get outbuf s
+  if eq c0 uchar 123
+    ret false
+  end
+  if eq c0 uchar 91
+    ret false
+  end
+  if eq c0 uchar 60
+    ret false
+  end
+  if line_has_bad_ctl s e
+    ret false
+  end
+  if is_om_kw s e
+    ret true
+  end
+  if is_lean_kw s e
+    ret true
+  end
+  if line_has_assign s e
+    ret true
+  end
+  ret false
+end
+
+fn trim_ws_start s ulong e ulong to ulong
+  p = s
+  while lt p e bound 2097152
+    c = get outbuf p
+    if or eq c uchar 32 eq c uchar 9
+      p = add p 1
+    else
+      break
+    end
+  end
+  ret p
+end
+
+fn copy_flt dst ulong s ulong e ulong to ulong
+  cur = dst
+  n = sub e s
+  for i ulong n bound 513
+    if lt cur sub OMK_MAX_IN 2
+      put fltbuf cur get outbuf add s i
+      cur = add cur 1
+    end
+  end
+  if lt cur sub OMK_MAX_IN 2
+    put fltbuf cur uchar 10
+    cur = add cur 1
+  end
+  ret cur
+end
+
+fn filter_om_lean_slab raw_n ulong to ulong
+  pos = ulong 0
+  flt_n = ulong 0
+  while lt pos raw_n bound 2097152
+    ls = pos
+    while lt pos raw_n bound 2097152
+      if eq get outbuf pos uchar 10
+        break
+      end
+      pos = add pos 1
+    end
+    le_idx = pos
+    if lt pos raw_n
+      pos = add pos 1
+    end
+    if gt le_idx ls
+      if eq get outbuf sub le_idx 1 uchar 13
+        le_idx = sub le_idx 1
+      end
+    end
+    skip = false
+    if gt sub le_idx ls 512
+      skip = true
+    end
+    if and not skip lt ls le_idx
+      c0 = get outbuf ls
+      if eq c0 uchar 45
+        skip = true
+      end
+      if eq c0 uchar 43
+        if lt add ls 2 le_idx
+          if eq get outbuf add ls 1 uchar 43
+            skip = true
+          else
+            ls = add ls 1
+          end
+        else
+          ls = add ls 1
+        end
+      end
+    end
+    if not skip
+      ts = trim_ws_start ls le_idx
+      if line_keep ts le_idx
+        flt_n = copy_flt flt_n ls le_idx
+      end
+    end
+  end
+  if gt flt_n 0
+    put fltbuf flt_n uchar 0
+    flt_n = add flt_n 1
+  end
+  ret flt_n
+end
+
+fn build_test_omk to ulong
+  n = len st_sample
+  put inbuf 0 uchar 79
+  put inbuf 1 uchar 77
+  put inbuf 2 uchar 75
+  put inbuf 3 uchar 48
+  put inbuf 4 uchar 49
+  put inbuf 5 uchar 0
+  put inbuf 6 uchar 0
+  put inbuf 7 uchar 0
+  for k ulong 4 bound 5
+    put inbuf add 8 k uchar 0
+    put inbuf add 12 k uchar and shr n mul k 8 255
+  end
+  pos = ulong 16
+  bits = ulong 0
+  nb = ulong 0
+  for i ulong n bound 512
+    tok = ulong get st_sample i
+    bits = or bits shl tok nb
+    nb = add nb 10
+    while ge nb 8 bound 4
+      put inbuf pos uchar and bits 255
+      pos = add pos 1
+      bits = shr bits 8
+      nb = sub nb 8
+    end
+  end
+  if gt nb 0
+    put inbuf pos uchar and bits 255
+    pos = add pos 1
+  end
+  ret pos
+end
+
+fn run_selftest to int
+  omk_n = build_test_omk
+  raw_n = omk_unpack_mem omk_n
+  if ne raw_n long len st_sample
+    ostr s_stf
+    odec 1
+    ostr s_nl
+    oflush
+    ret 1
+  end
+  flt_n = filter_om_lean_slab ulong raw_n
+  if lt flt_n 40
+    ostr s_stf
+    odec 2
+    ostr s_nl
+    oflush
+    ret 2
+  end
+  if ge flt_n ulong raw_n
+    ostr s_stf
+    odec 3
+    ostr s_nl
+    oflush
+    ret 3
+  end
+  if ne get fltbuf sub flt_n 1 uchar 0
+    ostr s_stf
+    odec 4
+    ostr s_nl
+    oflush
+    ret 4
+  end
+  note Negative control 1: tampered OMK01 magic
+  put inbuf 0 uchar 88
+  if ge omk_unpack_mem omk_n 0
+    ostr s_stf
+    odec 5
+    ostr s_nl
+    oflush
+    ret 5
+  end
+  put inbuf 0 uchar 79
+  note Negative control 2: out-of-bounds motif token (>= 256 + nm)
+  put inbuf 16 uchar 0
+  put inbuf 17 uchar 1
+  if ge omk_unpack_mem omk_n 0
+    ostr s_stf
+    odec 6
+    ostr s_nl
+    oflush
+    ret 6
+  end
+  ostr s_st1
+  odec flt_n
+  ostr s_st2
+  oflush
+  ret 0
+end
+
+fn rd_sums_file idx ulong to long
+  n = argread idx argb 0 511
+  if le n 0
+    ret neg long 1
+  end
+  fd = int fopen argb 0 ulong n 0 0
+  if lt fd 0
+    ret long fd
+  end
+  tot = ulong 0
+  while lt tot SUMS_MAX bound 4096
+    r = read fd sumbuf tot sub SUMS_MAX tot
+    if lt r 0
+      c = fclose fd
+      ret r
+    end
+    if eq r 0
+      break
+    end
+    tot = add tot ulong r
+  end
+  c = fclose fd
+  ret long tot
+end
+
+fn rd_shard_path plen ulong to long
+  fd = int fopen pathb 0 plen 0 0
+  if lt fd 0
+    ret long fd
+  end
+  tot = ulong 0
+  while lt tot OMK_MAX_IN bound 4096
+    r = read fd inbuf tot sub OMK_MAX_IN tot
+    if lt r 0
+      c = fclose fd
+      ret r
+    end
+    if eq r 0
+      break
+    end
+    tot = add tot ulong r
+  end
+  c = fclose fd
+  ret long tot
+end
+
+fn wr_all_flt fd int nbytes ulong to bool
+  p = ulong 0
+  while lt p nbytes bound 4096
+    r = write fd fltbuf p sub nbytes p
+    if le r 0
+      ret false
+    end
+    p = add p ulong r
+  end
+  ret true
+end
+
+fn ends_with_omk s ulong e ulong to bool
+  if lt sub e s 4
+    ret false
+  end
+  b = sub e 4
+  for i ulong 4 bound 5
+    if ne get sumbuf add b i get s_omk i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn build_shard_path dir_n ulong rs ulong re ulong to ulong
+  p = ulong 0
+  for i ulong dir_n bound 512
+    put pathb p get dirb i
+    p = add p 1
+  end
+  if gt p 0
+    if ne get pathb sub p 1 uchar 47
+      put pathb p uchar 47
+      p = add p 1
+    end
+  end
+  cur = rs
+  if lt add cur 1 re
+    if eq get sumbuf cur uchar 46
+      if eq get sumbuf add cur 1 uchar 47
+        cur = add cur 2
+      end
+    end
+  end
+  rn = sub re cur
+  for i ulong rn bound 512
+    if lt p 1023
+      put pathb p get sumbuf add cur i
+      p = add p 1
+    end
+  end
+  ret p
+end
+
+fn skip_sum_ws p ulong e ulong to ulong
+  cur = p
+  while lt cur e bound 64
+    c = get sumbuf cur
+    if or eq c uchar 32 or eq c uchar 9 eq c uchar 42
+      cur = add cur 1
+    else
+      break
+    end
+  end
+  ret cur
+end
+
+fn process_one_shard dir_n ulong rs ulong le_idx ulong out_fd int to int
+  if not ends_with_omk rs le_idx
+    put gstate 5 add get gstate 5 1
+    ret 0
+  end
+  plen = build_shard_path dir_n rs le_idx
+  in_n = rd_shard_path plen
+  if le in_n 0
+    put gstate 5 add get gstate 5 1
+    ret 0
+  end
+  raw_n = omk_unpack_mem ulong in_n
+  if le raw_n 0
+    put gstate 5 add get gstate 5 1
+    ret 0
+  end
+  put gstate 4 add get gstate 4 1
+  put gstate 6 add get gstate 6 ulong raw_n
+  flt_n = filter_om_lean_slab ulong raw_n
+  if gt flt_n 0
+    if not wr_all_flt out_fd flt_n
+      ret 12
+    end
+    put gstate 7 add get gstate 7 flt_n
+    put gstate 8 add get gstate 8 1
+  end
+  ret 0
+end
+
+fn process_vault sums_n ulong dir_n ulong out_fd int to int
+  put gstate 4 0
+  put gstate 5 0
+  put gstate 6 0
+  put gstate 7 0
+  put gstate 8 0
+  pos = ulong 0
+  while lt pos sums_n bound 65536
+    ls = pos
+    while lt pos sums_n bound 2048
+      if eq get sumbuf pos uchar 10
+        break
+      end
+      pos = add pos 1
+    end
+    le_idx = pos
+    if lt pos sums_n
+      pos = add pos 1
+    end
+    if gt le_idx ls
+      if eq get sumbuf sub le_idx 1 uchar 13
+        le_idx = sub le_idx 1
+      end
+    end
+    if gt sub le_idx ls 66
+      rs = skip_sum_ws add ls 64 le_idx
+      rc = process_one_shard dir_n rs le_idx out_fd
+      if ne rc 0
+        ret rc
+      end
+    end
+  end
+  ostr s_ok1
+  odec get gstate 4
+  ostr s_ok2
+  odec get gstate 5
+  ostr s_ok3
+  odec get gstate 6
+  ostr s_ok4
+  odec get gstate 7
+  ostr s_ok5
+  odec get gstate 8
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn main to int
+  if le argcnt 1
+    ret run_selftest
+  end
+  if ne argcnt 4
+    ostr s_use
+    oflush
+    ret 2
+  end
+  dir_n = argread 1 dirb 0 511
+  if le dir_n 0
+    ret 3
+  end
+  sums_n = rd_sums_file 2
+  if le sums_n 0
+    ostr s_use
+    oflush
+    ret 4
+  end
+  on = argread 3 argb 0 511
+  if le on 0
+    ostr s_use
+    oflush
+    ret 5
+  end
+  out_fd = int fopen argb 0 ulong on 577 420
+  if lt out_fd 0
+    ret 6
+  end
+  rc = process_vault ulong sums_n ulong dir_n out_fd
+  c = fclose out_fd
+  ret rc
+end
