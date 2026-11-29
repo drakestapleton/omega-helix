@@ -1,0 +1,36 @@
+# v0.4.1 Phase 1 — Unified Rung-4 `omkc_direct.om` & Spark Cortex-X925 Silicon Receipt
+Date: 2026-11-28
+Host: spark-b87b (aarch64, NVIDIA GB10 Grace Blackwell Superchip, Cortex-X925 core 5)
+Cross-verified: macOS ARM64 (M-series) + Spark Linux AArch64 (`target a64linux`)
+
+## 1. Unified Rung-4 `omkc_direct.om` (Slots 768..783, Zero Simulator Bloat)
+Canonical basis_hash: 0x949e18774e11f38e (bit-identical on macOS ARM64 & Spark AArch64)
+MacOS ARM64 self-test:
+  OMKC_DIRECT_RUNG4_UNIFIED_V041
+    gates_61_62_63_64_neg_ctrls PASS 61=magic 62=basis 63=tok_len 64=arity_sort
+    direct_stencil_stitch PASS zero_om_unpack=1 sass_bytes=48 a64_bytes=8 omma_w0=0x0800747f
+    unified_slots_768_783 PASS sass112=112 a64_pipe=152 mm3_782=3732 fp8_783=10372 basis_hash=0x949e18774e11f38e
+  OMKC_DIRECT_RUNG4: PASS
+
+Spark AArch64 self-test:
+  OMKC_DIRECT_RUNG4_UNIFIED_V041
+    gates_61_62_63_64_neg_ctrls PASS 61=magic 62=basis 63=tok_len 64=arity_sort
+    direct_stencil_stitch PASS zero_om_unpack=1 sass_bytes=48 a64_bytes=8 omma_w0=0x0800747f
+    unified_slots_768_783 PASS sass112=112 a64_pipe=152 mm3_782=3732 fp8_783=10372 basis_hash=0x949e18774e11f38e
+  OMKC_DIRECT_RUNG4: PASS
+  Emitted raw binaries: fp8.bin=10372 B, mm3.bin=3732 B, sass.bin=112 B
+
+## 2. Live Cortex-X925 `mmap(PROT_EXEC)` Wall-Clock Silicon Execution (Core 5)
+Harness: Independent Python ctypes + mmap(PROT_READ|PROT_WRITE|PROT_EXEC) executing raw omkc_direct machine code
+  SPARK_X925_MMAP_EXEC_PASS core=5
+    slot783_a64_fp8_shift15 bytes=10372 exact=100/100 iters=200000 ns_per_op=565.1 mops_s=1.77
+    slot782_a64_mm3_cse23   bytes=3732  exact=100/100 iters=200000 ns_per_op=448.2 mops_s=2.23
+  Note: ns_per_op includes Python ctypes FFI call overhead; both kernels verified 100/100 bit-exact against arbitrary-precision Python int Goldilocks F_{p^8} (u^8=7) and M_3(F_p).
+
+## 3. Spark 000f:01:00.0 VFIO / Hardware Guardrail Audit
+efivarfs: ro,nosuid,nodev,noexec,relatime (read-only preserved; UEFI/NVRAM untouched)
+eSPI watchdog 0x06000000-0x0600FFFF: untouched
+XID_DELTA=0
+DMESG_FAULTS=0
+PCI 000f:01:00.0 [10de:2e12]: currently unbound (no Kernel driver in use; /dev/vfio/20 absent)
+VFIO 48-CTA GB10 dispatch status: BLOCKED_HARDWARE (awaiting explicit operator approval to bind 000f:01:00.0 to vfio-pci in IOMMU group 20 per nvidia-gb10 safety policy; sass.bin=112 B ready for immediate dispatch once bound).
