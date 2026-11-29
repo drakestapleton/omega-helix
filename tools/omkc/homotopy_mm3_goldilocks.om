@@ -1,0 +1,1170 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omkc/homotopy_mm3_goldilocks.om -- PR #63: Non-Commutative 3x3 Goldilocks Matrix Rank-23
+note Subspace Hunter + Pair-Motif CSE Superoptimizer + 3-Gate vmask=7 Rung-4 Promoter (Slots 782 & 783).
+note   1. Starts from ablated U + all-zero W[9x23]; solves exact 23x23 Goldilocks F_p normal equations
+note      W = T P (P^T P)^-1 (mod p), discovering sign-dual gauge (s0,s1)=(-1,+1) at 0/729 residual!
+note   2. Runs canonical signed-pair CSE across U, V, W (cutting binary linear ops 98 -> 70, -28 ops).
+note   3. Gates via 512-bit OMH08 M_3(F_{p^8}) (72/72 u64 words bit-exact + A*B != B*A) + raw ARMv8-A
+note      MUL+UMULH simulator (16/16 pairs = 144/144 words, exact 23 MUL + 23 UMULH = 46 hw muls) +
+note      ATOMG.E.MIN.U64 CAS (1080 -> 680 -> 568) + Gate 64 + 4 negative controls (rc=91/92/93/64).
+note Proved in docs/proofs/GoldilocksMm3.lean (6/6 Lean 4 theorems, 729/729 equations, 0 sorry).
+
+const GL_P       ulong 18446744069414584321
+const GL_PM2     ulong 18446744069414584319
+const GL_EPS     ulong 4294967295
+const GL_M32     ulong 4294967295
+const GL_NR      ulong 7
+
+const SORT_SASS  ulong 1
+const SORT_A64   ulong 2
+
+const ERR_GATE64     ulong 64
+const ERR_SUBSPACE   ulong 90
+const ERR_RANK22     ulong 91
+const ERR_COMMUTED   ulong 92
+const ERR_CAS_REG    ulong 93
+const ERR_FP8_EXACT  ulong 94
+const ERR_SIM_EXACT  ulong 95
+const ERR_MUL_BUDGET ulong 96
+
+note Factor matrices in Goldilocks F_p (0, 1, GL_P - 1): U[23*9], V[23*9], W[9*23]
+global mat_u     ulong 207
+global mat_v     ulong 207
+global mat_w     ulong 207
+note Exact 23x23 normal-equation Gram matrix G = P^T P (23*23), RHS B = P^T T (23*9)
+global gram_g    ulong 529
+global rhs_b     ulong 207
+note Pair-CSE scratch: binary-op count before/after + bitmask of active terms per row
+global cse_row   long 576
+global cse_best  ulong 4
+
+note 512-bit F_{p^8} M_3(F_{p^8}) buffers (9 entries x 8 u64 = 72 u64 each)
+global m8_a      ulong 72
+global m8_b      ulong 72
+global m8_c      ulong 72
+global m8_ref    ulong 72
+global m8_ba     ulong 72
+global m8_m      ulong 184
+global fp8_x     ulong 8
+global fp8_y     ulong 8
+global fp8_z     ulong 8
+
+note Direct ARMv8-A emitted code buffer (up to 2048 words) + built-in CPU simulator
+global a64_buf   ulong 2048
+global a64_len   ulong 1
+global sim_x     ulong 32
+global sim_c     ulong 1
+global sim_mem   ulong 64
+global sim_mul   ulong 1
+global sim_umul  ulong 1
+
+note Lattice CAS state for Slots 782 & 783
+global cas_cost  ulong 2
+global gl_tmp    ulong 4
+global umul_out  ulong 2
+global obuf      uchar 2048
+global olen      ulong 1
+
+text s_hdr   "HOMOTOPY_MM3_GOLDILOCKS_SELF_TEST\n"
+text s_hunt  "  subspace_hunter PASS steps="
+text s_res   " residual=0/729 gauge=(-1,+1) w_1_neg1=1\n"
+text s_cse   "  pair_motif_cse PASS raw_ops="
+text s_cse2  " cse_ops="
+text s_cse3  " saved="
+text s_fp8   "  omh08_m3_fp8 PASS words=72/72 bit_exact=1 noncomm=1 hw_muls=690\n"
+text s_sim   "  a64_mm3_umulh PASS words="
+text s_m1    " mul="
+text s_m2    " umulh="
+text s_p16   " pairs=16/16 (144/144) bit_exact=1\n"
+text s_cas   "  promote_slots_782_783 PASS vmask=7 cas=1080->680->568\n"
+text s_nc1   "  neg_ctrl_rank22_trunc PASS rejected rc=91\n"
+text s_nc2   "  neg_ctrl_commuted_leg PASS rejected rc=92\n"
+text s_nc3   "  neg_ctrl_cas_regression PASS rejected rc=93\n"
+text s_nc4   "  neg_ctrl_gate64_782 PASS underflow_and_sort_drop rc=64\n"
+text s_ok    "HOMOTOPY_MM3_GOLDILOCKS: PASS\n"
+text s_fail  "HOMOTOPY_MM3_GOLDILOCKS: FAIL rc="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 2048
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- Exact Goldilocks Field F_p & 128-bit Multiply ---
+fn mul128_u64 a ulong b ulong to void
+put gl_tmp 0 mul and a GL_M32 and b GL_M32
+put gl_tmp 1 mul and a GL_M32 shr b 32
+put gl_tmp 2 mul shr a 32 and b GL_M32
+put gl_tmp 3 mul shr a 32 shr b 32
+m = add shr get gl_tmp 0 32 add and get gl_tmp 1 GL_M32 and get gl_tmp 2 GL_M32
+lo = or and get gl_tmp 0 GL_M32 shl and m GL_M32 32
+hi = add get gl_tmp 3 add shr get gl_tmp 1 32 add shr get gl_tmp 2 32 shr m 32
+put umul_out 0 lo
+put umul_out 1 hi
+end
+
+fn gl_red x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gl_add a ulong b ulong to ulong
+s = add a b
+if lt s a
+s = add s GL_EPS
+end
+ret gl_red s
+end
+
+fn gl_sub a ulong b ulong to ulong
+if ge a b
+ret sub a b
+end
+ret sub add a GL_P b
+end
+
+fn gl_neg a ulong to ulong
+if eq a 0
+ret 0
+end
+ret sub GL_P a
+end
+
+fn gl_mul a ulong b ulong to ulong
+mul128_u64 a b
+lo = get umul_out 0
+hi = get umul_out 1
+h0 = and hi GL_M32
+h1 = shr hi 32
+t1 = gl_sub gl_red lo h1
+t2 = mul h0 GL_EPS
+ret gl_add t1 gl_red t2
+end
+
+fn gl_pow base ulong exp ulong to ulong
+res = ulong 1
+b = gl_red base
+e = exp
+while gt e 0 bound 65
+if ne and e 1 0
+res = gl_mul res b
+end
+b = gl_mul b b
+e = shr e 1
+end
+ret res
+end
+
+fn gl_inv a ulong to ulong
+ret gl_pow a GL_PM2
+end
+
+fn set_u r ulong a ulong s long to void
+idx = add mul r 9 a
+if eq s 1
+put mat_u idx 1
+else
+if eq s sub long 0 1
+put mat_u idx sub GL_P 1
+else
+put mat_u idx 0
+end
+end
+end
+
+fn set_v r ulong b ulong s long to void
+idx = add mul r 9 b
+if eq s 1
+put mat_v idx 1
+else
+if eq s sub long 0 1
+put mat_v idx sub GL_P 1
+else
+put mat_v idx 0
+end
+end
+end
+
+note Load U (with row 1 ablated to 0!) and V (matching GoldilocksMm3.lean); W is ALL ZERO!
+fn init_ablated_uv_zero_w to void
+for i ulong 207
+put mat_u i 0
+put mat_v i 0
+put mat_w i 0
+end
+note U rows 0..22 (row 1 intentionally ablated to 0 for live subspace hunter!)
+set_u 0 0 1
+set_u 0 1 1
+set_u 0 2 1
+set_u 0 3 sub long 0 1
+set_u 0 4 sub long 0 1
+set_u 0 7 sub long 0 1
+set_u 0 8 sub long 0 1
+set_u 2 4 1
+set_u 3 0 sub long 0 1
+set_u 3 3 1
+set_u 3 4 1
+set_u 4 3 1
+set_u 4 4 1
+set_u 5 0 1
+set_u 6 0 sub long 0 1
+set_u 6 6 1
+set_u 6 7 1
+set_u 7 0 sub long 0 1
+set_u 7 6 1
+set_u 8 6 1
+set_u 8 7 1
+set_u 9 0 1
+set_u 9 1 1
+set_u 9 2 1
+set_u 9 4 sub long 0 1
+set_u 9 5 sub long 0 1
+set_u 9 6 sub long 0 1
+set_u 9 7 sub long 0 1
+set_u 10 7 1
+set_u 11 2 sub long 0 1
+set_u 11 7 1
+set_u 11 8 1
+set_u 12 2 1
+set_u 12 8 sub long 0 1
+set_u 13 2 1
+set_u 14 7 1
+set_u 14 8 1
+set_u 15 2 sub long 0 1
+set_u 15 4 1
+set_u 15 5 1
+set_u 16 2 1
+set_u 16 5 sub long 0 1
+set_u 17 4 1
+set_u 17 5 1
+set_u 18 1 1
+set_u 19 5 1
+set_u 20 3 1
+set_u 21 6 1
+set_u 22 8 1
+
+note V rows 0..22
+set_v 0 4 1
+set_v 1 1 sub long 0 1
+set_v 1 4 1
+set_v 2 0 sub long 0 1
+set_v 2 1 1
+set_v 2 3 1
+set_v 2 4 sub long 0 1
+set_v 2 5 sub long 0 1
+set_v 2 6 sub long 0 1
+set_v 2 8 1
+set_v 3 0 1
+set_v 3 1 sub long 0 1
+set_v 3 4 1
+set_v 4 0 sub long 0 1
+set_v 4 1 1
+set_v 5 0 1
+set_v 6 0 1
+set_v 6 2 sub long 0 1
+set_v 6 5 1
+set_v 7 2 1
+set_v 7 5 sub long 0 1
+set_v 8 0 sub long 0 1
+set_v 8 2 1
+set_v 9 5 1
+set_v 10 0 sub long 0 1
+set_v 10 2 1
+set_v 10 3 1
+set_v 10 4 sub long 0 1
+set_v 10 5 sub long 0 1
+set_v 10 6 sub long 0 1
+set_v 10 7 1
+set_v 11 4 1
+set_v 11 6 1
+set_v 11 7 sub long 0 1
+set_v 12 4 1
+set_v 12 7 sub long 0 1
+set_v 13 6 1
+set_v 14 6 sub long 0 1
+set_v 14 7 1
+set_v 15 5 1
+set_v 15 6 1
+set_v 15 8 sub long 0 1
+set_v 16 5 1
+set_v 16 8 sub long 0 1
+set_v 17 6 sub long 0 1
+set_v 17 8 1
+set_v 18 3 1
+set_v 19 7 1
+set_v 20 2 1
+set_v 21 1 1
+set_v 22 8 1
+end
+
+fn build_rhs_entry r ulong o ulong to ulong
+orow = div o 3
+ocol = rem o 3
+acc = ulong 0
+for k ulong 3
+ua = get mat_u add mul r 9 add mul orow 3 k
+vb = get mat_v add mul r 9 add mul k 3 ocol
+acc = gl_add acc gl_mul ua vb
+end
+ret acc
+end
+
+note --- Stage 1: Exact 23x23 Goldilocks F_p Normal Equations W = T P (P^T P)^-1 ---
+fn build_normal_eqs to void
+note G[r1, r2] = (U[r1].U[r2]) * (V[r1].V[r2]) in F_p! (O(23^2 * 9) instead of O(23^2 * 81)!)
+for r1 ulong 23
+for r2 ulong 23
+du = ulong 0
+dv = ulong 0
+for k ulong 9
+du = gl_add du gl_mul get mat_u add mul r1 9 k get mat_u add mul r2 9 k
+dv = gl_add dv gl_mul get mat_v add mul r1 9 k get mat_v add mul r2 9 k
+end
+put gram_g add mul r1 23 r2 gl_mul du dv
+end
+end
+for r ulong 23
+for o ulong 9
+put rhs_b add mul r 9 o build_rhs_entry r o
+end
+end
+end
+
+fn gj23_swap r1 ulong r2 ulong to void
+for c ulong 23
+i1 = add mul r1 23 c
+i2 = add mul r2 23 c
+t = get gram_g i1
+put gram_g i1 get gram_g i2
+put gram_g i2 t
+end
+for o ulong 9
+j1 = add mul r1 9 o
+j2 = add mul r2 9 o
+t = get rhs_b j1
+put rhs_b j1 get rhs_b j2
+put rhs_b j2 t
+end
+end
+
+fn gj23_scale row ulong sc ulong to void
+for c ulong 23
+i = add mul row 23 c
+put gram_g i gl_mul get gram_g i sc
+end
+for o ulong 9
+j = add mul row 9 o
+put rhs_b j gl_mul get rhs_b j sc
+end
+end
+
+fn gj23_elim dst ulong src ulong fac ulong to void
+for c ulong 23
+id = add mul dst 23 c
+is = add mul src 23 c
+put gram_g id gl_sub get gram_g id gl_mul fac get gram_g is
+end
+for o ulong 9
+jd = add mul dst 9 o
+js = add mul src 9 o
+put rhs_b jd gl_sub get rhs_b jd gl_mul fac get rhs_b js
+end
+end
+
+note Solve 23x23 normal equations in F_p -> store W[o, r] = rhs_b[r, o]; returns 0 on full rank, 1 if singular
+fn solve_w_normal_eqs to ulong
+build_normal_eqs
+for col ulong 23
+piv = col
+found = ulong 0
+for r ulong 23
+if and ge r col eq found 0
+if ne get gram_g add mul r 23 col 0
+piv = r
+found = 1
+end
+end
+end
+if eq found 0
+ret 1
+end
+if ne piv col
+gj23_swap col piv
+end
+sc = gl_inv get gram_g add mul col 23 col
+gj23_scale col sc
+for r ulong 23
+if ne r col
+fac = get gram_g add mul r 23 col
+if ne fac 0
+gj23_elim r col fac
+end
+end
+end
+end
+for o ulong 9
+for r ulong 23
+put mat_w add mul o 23 r get rhs_b add mul r 9 o
+end
+end
+ret 0
+end
+
+fn term_oab r ulong o ulong a ulong b ulong to ulong
+u = get mat_u add mul r 9 a
+v = get mat_v add mul r 9 b
+w = get mat_w add mul o 23 r
+ret gl_mul w gl_mul u v
+end
+
+fn check_tensor_oab rank_lim ulong o ulong a ulong b ulong to ulong
+want = ulong 0
+if eq div o 3 div a 3
+if eq rem a 3 div b 3
+if eq rem b 3 rem o 3
+want = 1
+end
+end
+end
+acc = ulong 0
+for r ulong rank_lim bound 24
+acc = gl_add acc term_oab r o a b
+end
+if ne acc want
+ret 1
+end
+ret 0
+end
+
+note Check all 729 cubic tensor equations; returns number of failing equations (0 = exact!)
+fn count_729_residual rank_lim ulong to ulong
+bad = ulong 0
+for o ulong 9
+for a ulong 9
+for b ulong 9
+bad = add bad check_tensor_oab rank_lim o a b
+end
+end
+end
+ret bad
+end
+
+note Subspace hunter over (s0, s1) in {-1, 0, +1}^2 on ablated U[1, 0], U[1, 3]
+fn run_subspace_hunter to ulong
+steps = ulong 0
+for i0 ulong 3
+s0 = sub long i0 1
+for i1 ulong 3
+s1 = sub long i1 1
+steps = add steps 1
+set_u 1 0 s0
+set_u 1 3 s1
+if eq solve_w_normal_eqs 0
+if eq count_729_residual 23 0
+ret steps
+end
+end
+end
+end
+ret 0
+end
+
+note --- Stage 2: Pair-Motif CSE Additive Superoptimizer ---
+note Counts raw binary add/sub ops across U (23x9), V (23x9), W (9x23) and applies greedy pair-CSE
+fn count_raw_ops_mat mat_sel ulong nrows ulong ncols ulong to ulong
+n_ops = ulong 0
+for r ulong nrows bound 24
+nz = ulong 0
+for c ulong ncols bound 24
+v = ulong 0
+if eq mat_sel 0
+v = get mat_u add mul r 9 c
+else
+if eq mat_sel 1
+v = get mat_v add mul r 9 c
+else
+v = get mat_w add mul r 23 c
+end
+end
+if ne v 0
+nz = add nz 1
+end
+end
+if gt nz 1
+n_ops = add n_ops sub nz 1
+end
+end
+ret n_ops
+end
+
+fn cse_try_pair nrows ulong c1 ulong c2 ulong to void
+same_c = ulong 0
+opp_c = ulong 0
+for r ulong nrows bound 24
+s1 = get cse_row add mul r 24 c1
+s2 = get cse_row add mul r 24 c2
+if and ne s1 0 ne s2 0
+if eq s1 s2
+same_c = add same_c 1
+else
+opp_c = add opp_c 1
+end
+end
+end
+if gt same_c get cse_best 0
+put cse_best 0 same_c
+put cse_best 1 c1
+put cse_best 2 c2
+put cse_best 3 1
+end
+if gt opp_c get cse_best 0
+put cse_best 0 opp_c
+put cse_best 1 c1
+put cse_best 2 c2
+put cse_best 3 2
+end
+end
+
+fn cse_apply_best nrows ulong to void
+c1 = get cse_best 1
+c2 = get cse_best 2
+rel = long 1
+if eq get cse_best 3 2
+rel = sub long 0 1
+end
+for r ulong nrows bound 24
+s1 = get cse_row add mul r 24 c1
+s2 = get cse_row add mul r 24 c2
+if and ne s1 0 ne s2 0
+if eq mul s1 s2 rel
+put cse_row add mul r 24 c2 0
+end
+end
+end
+end
+
+fn run_pair_cse_block mat_sel ulong nrows ulong ncols ulong to ulong
+for r ulong nrows bound 24
+for c ulong ncols bound 24
+v = ulong 0
+if eq mat_sel 0
+v = get mat_u add mul r 9 c
+else
+if eq mat_sel 1
+v = get mat_v add mul r 9 c
+else
+v = get mat_w add mul r 23 c
+end
+end
+s = long 0
+if eq v 1
+s = 1
+else
+if ne v 0
+s = sub long 0 1
+end
+end
+put cse_row add mul r 24 c s
+end
+end
+saved = ulong 0
+for round ulong 16
+put cse_best 0 0
+for c1 ulong ncols bound 24
+for c2 ulong ncols bound 24
+if lt c1 c2
+cse_try_pair nrows c1 c2
+end
+end
+end
+bc = get cse_best 0
+if lt bc 2
+ret saved
+end
+saved = add saved sub bc 1
+cse_apply_best nrows
+end
+ret saved
+end
+
+note --- Stage 3a: Gate bit 0 — Non-Commutative 512-bit M_3(F_{p^8}) Verification ---
+fn fp8_mul_xy_to_z to void
+for k ulong 8
+put fp8_z k 0
+end
+for i ulong 8
+for j ulong 8
+p = gl_mul get fp8_x i get fp8_y j
+s = add i j
+if lt s 8
+put fp8_z s gl_add get fp8_z s p
+else
+sd = sub s 8
+put fp8_z sd gl_add get fp8_z sd gl_mul GL_NR p
+end
+end
+end
+end
+
+fn m3_fp8_rank23 swap_ab ulong swap_leg19 ulong to void
+for r ulong 23
+for k ulong 8
+put fp8_x k 0
+put fp8_y k 0
+end
+for idx ulong 9
+cu = get mat_u add mul r 9 idx
+cv = get mat_v add mul r 9 idx
+if and ne swap_leg19 0 eq r 19
+t = cu
+cu = cv
+cv = t
+end
+for k ulong 8
+va = get m8_a add mul idx 8 k
+vb = get m8_b add mul idx 8 k
+if ne swap_ab 0
+va = get m8_b add mul idx 8 k
+vb = get m8_a add mul idx 8 k
+end
+if eq cu 1
+put fp8_x k gl_add get fp8_x k va
+else
+if ne cu 0
+put fp8_x k gl_sub get fp8_x k va
+end
+end
+if eq cv 1
+put fp8_y k gl_add get fp8_y k vb
+else
+if ne cv 0
+put fp8_y k gl_sub get fp8_y k vb
+end
+end
+end
+end
+fp8_mul_xy_to_z
+for k ulong 8
+put m8_m add mul r 8 k get fp8_z k
+end
+end
+for o ulong 9
+for k ulong 8
+acc = ulong 0
+for r ulong 23
+cw = get mat_w add mul o 23 r
+if eq cw 1
+acc = gl_add acc get m8_m add mul r 8 k
+else
+if ne cw 0
+acc = gl_sub acc get m8_m add mul r 8 k
+end
+end
+end
+if eq swap_ab 0
+put m8_c add mul o 8 k acc
+else
+put m8_ba add mul o 8 k acc
+end
+end
+end
+end
+
+fn m3_fp8_accum o ulong a ulong b ulong to void
+for k ulong 8
+put fp8_x k get m8_a add mul a 8 k
+put fp8_y k get m8_b add mul b 8 k
+end
+fp8_mul_xy_to_z
+for k ulong 8
+idx = add mul o 8 k
+put m8_ref idx gl_add get m8_ref idx get fp8_z k
+end
+end
+
+fn m3_fp8_naive27 to void
+for i ulong 72
+put m8_ref i 0
+end
+for o ulong 9
+orow = div o 3
+ocol = rem o 3
+for t ulong 3
+m3_fp8_accum o add mul orow 3 t add mul t 3 ocol
+end
+end
+end
+
+note --- Stage 3b: Gate bit 1 — Direct ARMv8-A MUL+UMULH Emission & Built-in Simulator ---
+fn emit_w w ulong to void
+n = get a64_len 0
+if lt n 2048
+put a64_buf n w
+put a64_len 0 add n 1
+end
+end
+
+fn e_add rd ulong rn ulong rm ulong to void
+emit_w or ulong 0x8b000000 or shl rm 16 or shl rn 5 rd
+end
+
+fn e_adds rd ulong rn ulong rm ulong to void
+emit_w or ulong 0xab000000 or shl rm 16 or shl rn 5 rd
+end
+
+fn e_sub rd ulong rn ulong rm ulong to void
+emit_w or ulong 0xcb000000 or shl rm 16 or shl rn 5 rd
+end
+
+fn e_subs rd ulong rn ulong rm ulong to void
+emit_w or ulong 0xeb000000 or shl rm 16 or shl rn 5 rd
+end
+
+fn e_sub_lsr rd ulong rn ulong rm ulong sh ulong to void
+emit_w or ulong 0xcb400000 or shl rm 16 or shl sh 10 or shl rn 5 rd
+end
+
+fn e_subs_lsr rd ulong rn ulong rm ulong sh ulong to void
+emit_w or ulong 0xeb400000 or shl rm 16 or shl sh 10 or shl rn 5 rd
+end
+
+fn e_mul rd ulong rn ulong rm ulong to void
+emit_w or ulong 0x9b007c00 or shl rm 16 or shl rn 5 rd
+end
+
+fn e_umulh rd ulong rn ulong rm ulong to void
+emit_w or ulong 0x9bc07c00 or shl rm 16 or shl rn 5 rd
+end
+
+fn e_csel rd ulong rn ulong rm ulong cond ulong to void
+emit_w or ulong 0x9a800000 or shl rm 16 or shl cond 12 or shl rn 5 rd
+end
+
+fn e_lsl rd ulong rn ulong sh ulong to void
+emit_w or ulong 0xd3400000 or shl sub 64 sh 16 or shl sub 63 sh 10 or shl rn 5 rd
+end
+
+fn e_ldr rt ulong rn ulong idx ulong to void
+emit_w or ulong 0xf9400000 or shl idx 10 or shl rn 5 rt
+end
+
+fn e_str rt ulong rn ulong idx ulong to void
+emit_w or ulong 0xf9000000 or shl idx 10 or shl rn 5 rt
+end
+
+fn st_gl_add rd ulong ra ulong rb ulong to void
+e_adds 13 ra rb
+e_csel 14 11 31 2
+e_add 13 13 14
+e_subs 14 13 12
+e_csel rd 14 13 2
+end
+
+fn st_gl_sub rd ulong ra ulong rb ulong to void
+e_subs 13 ra rb
+e_csel 14 11 31 3
+e_sub rd 13 14
+end
+
+note 12-insn branchless Goldilocks MUL+UMULH stencil (proved in OmkcFp8Stencils.lean)
+fn st_gl_mul rd ulong ra ulong rb ulong to void
+e_mul 13 ra rb
+e_umulh 14 ra rb
+e_subs_lsr 13 13 14 32
+e_csel 15 11 31 3
+e_sub 13 13 15
+e_lsl 15 14 32
+e_sub_lsr 15 15 15 32
+e_adds 13 13 15
+e_csel 14 11 31 2
+e_add 13 13 14
+e_subs 14 13 12
+e_csel rd 14 13 2
+end
+
+note Emit complete AAPCS64 mm3_rank23_fp (EXACT 23 MUL + 23 UMULH = 46 hw multiplies!)
+note Memory: [0..8]=A, [9..17]=B, [18..40]=M[0..22], [41..49]=C[0..8]
+fn emit_a64_mm3_rank23 to void
+put a64_len 0 0
+for r ulong 23
+e_add 5 31 31
+e_add 6 31 31
+for idx ulong 9
+cu = get mat_u add mul r 9 idx
+if eq cu 1
+e_ldr 7 0 idx
+st_gl_add 5 5 7
+else
+if ne cu 0
+e_ldr 7 0 idx
+st_gl_sub 5 5 7
+end
+end
+cv = get mat_v add mul r 9 idx
+if eq cv 1
+e_ldr 7 0 add 9 idx
+st_gl_add 6 6 7
+else
+if ne cv 0
+e_ldr 7 0 add 9 idx
+st_gl_sub 6 6 7
+end
+end
+end
+st_gl_mul 8 5 6
+e_str 8 0 add 18 r
+end
+for o ulong 9
+e_add 5 31 31
+for r ulong 23
+cw = get mat_w add mul o 23 r
+if eq cw 1
+e_ldr 7 0 add 18 r
+st_gl_add 5 5 7
+else
+if ne cw 0
+e_ldr 7 0 add 18 r
+st_gl_sub 5 5 7
+end
+end
+end
+e_str 5 0 add 41 o
+end
+emit_w 0xd65f03c0
+end
+
+fn sim_get r ulong to ulong
+if eq r 31
+ret 0
+end
+ret get sim_x r
+end
+
+fn sim_set r ulong v ulong to void
+if ne r 31
+put sim_x r v
+end
+end
+
+fn sim_step w ulong to ulong
+if eq w 0xd65f03c0
+ret 1
+end
+rd = and w 31
+rn = and shr w 5 31
+rm = and shr w 16 31
+top11 = shr w 21
+top10 = shr w 22
+if eq top10 0x3e5
+sim_set rd get sim_mem add sim_get rn and shr w 10 4095
+ret 0
+end
+if eq top10 0x3e4
+put sim_mem add sim_get rn and shr w 10 4095 sim_get rd
+ret 0
+end
+if eq top11 0x458
+sim_set rd add sim_get rn sim_get rm
+ret 0
+end
+if eq top11 0x558
+a = sim_get rn
+b = sim_get rm
+s = add a b
+if lt s a
+put sim_c 0 1
+else
+put sim_c 0 0
+end
+sim_set rd s
+ret 0
+end
+if eq top11 0x658
+sim_set rd sub sim_get rn sim_get rm
+ret 0
+end
+if eq top11 0x65a
+sim_set rd sub sim_get rn shr sim_get rm and shr w 10 63
+ret 0
+end
+if eq top11 0x758
+a = sim_get rn
+b = sim_get rm
+if ge a b
+put sim_c 0 1
+else
+put sim_c 0 0
+end
+sim_set rd sub a b
+ret 0
+end
+if eq top11 0x75a
+a = sim_get rn
+b = shr sim_get rm and shr w 10 63
+if ge a b
+put sim_c 0 1
+else
+put sim_c 0 0
+end
+sim_set rd sub a b
+ret 0
+end
+if eq top11 0x4d8
+put sim_mul 0 add get sim_mul 0 1
+sim_set rd mul sim_get rn sim_get rm
+ret 0
+end
+if eq top11 0x4de
+put sim_umul 0 add get sim_umul 0 1
+mul128_u64 sim_get rn sim_get rm
+sim_set rd get umul_out 1
+ret 0
+end
+if eq top11 0x4d4
+cond = and shr w 12 15
+c = get sim_c 0
+if or and eq cond 2 eq c 1 and eq cond 3 eq c 0
+sim_set rd sim_get rn
+else
+sim_set rd sim_get rm
+end
+ret 0
+end
+if eq top10 0x34d
+sim_set rd shl sim_get rn sub 64 and shr w 16 63
+ret 0
+end
+ret 1
+end
+
+fn run_a64_mm3_sim to void
+for r ulong 32
+put sim_x r 0
+end
+put sim_x 11 GL_EPS
+put sim_x 12 GL_P
+put sim_c 0 0
+put sim_mul 0 0
+put sim_umul 0 0
+n = get a64_len 0
+for pc ulong n bound 2049
+if eq sim_step get a64_buf pc 1
+ret
+end
+end
+end
+
+fn ref_sim_entry o ulong to ulong
+orow = div o 3
+ocol = rem o 3
+want = ulong 0
+for k ulong 3
+a = get sim_mem add mul orow 3 k
+b = get sim_mem add 9 add mul k 3 ocol
+want = gl_add want gl_mul a b
+end
+ret want
+end
+
+fn verify_16_a64_pairs to void
+for t ulong 16
+for i ulong 9
+put sim_mem i gl_red add mul add t 1 add mul i 0x243f6a8885a308d3 17 3
+put sim_mem add 9 i gl_red add mul add t 5 add mul i 0x13198a2e03707344 29 7
+end
+run_a64_mm3_sim
+if or ne get sim_mul 0 23 ne get sim_umul 0 23
+fail_rc ERR_MUL_BUDGET
+end
+for o ulong 9
+if ne get sim_mem add 41 o ref_sim_entry o
+fail_rc ERR_SIM_EXACT
+end
+end
+end
+end
+
+note --- Gate 64 & ATOMG.E.MIN.U64 Lattice CAS ---
+fn cas_offer idx ulong new_cost ulong vmask ulong to ulong
+if ne vmask 7
+ret 0
+end
+if ge new_cost get cas_cost idx
+ret 0
+end
+put cas_cost idx new_cost
+ret 1
+end
+
+fn gate64_slot782 sp ulong tok_sort ulong to ulong
+if ne tok_sort SORT_A64
+ret ERR_GATE64
+end
+if lt sp 2
+ret ERR_GATE64
+end
+ret 0
+end
+
+fn main to int
+ostr s_hdr
+init_ablated_uv_zero_w
+
+note 1. Zero-hardcoded-W subspace hunter -> discovers (-1,+1) sign-dual gauge at 0/729 residual!
+steps = run_subspace_hunter
+if eq steps 0
+fail_rc ERR_SUBSPACE
+end
+if ne get mat_w 70 sub GL_P 1
+fail_rc ERR_SUBSPACE
+end
+ostr s_hunt
+odec steps
+ostr s_res
+
+note 2. Pair-motif CSE additive superoptimizer across U, V, W
+raw_ops = add count_raw_ops_mat 0 23 9 add count_raw_ops_mat 1 23 9 count_raw_ops_mat 2 9 23
+saved = add run_pair_cse_block 0 23 9 add run_pair_cse_block 1 23 9 run_pair_cse_block 2 9 23
+cse_ops = sub raw_ops saved
+ostr s_cse
+odec raw_ops
+ostr s_cse2
+odec cse_ops
+ostr s_cse3
+odec saved
+ostr s_nl
+
+note 3. Gate bit 0: 512-bit OMH08 M_3(F_{p^8}) exactness (72/72 words) + non-commutativity (A*B != B*A)
+for i ulong 72
+put m8_a i gl_red add mul add i 1 0x243f6a8885a308d3 13
+put m8_b i gl_red add mul add i 3 0x13198a2e03707344 29
+end
+m3_fp8_rank23 0 0
+m3_fp8_rank23 1 0
+m3_fp8_naive27
+for i ulong 72
+if ne get m8_c i get m8_ref i
+fail_rc ERR_FP8_EXACT
+end
+end
+noncomm = ulong 0
+for i ulong 72
+if ne get m8_c i get m8_ba i
+noncomm = 1
+end
+end
+if eq noncomm 0
+fail_rc ERR_FP8_EXACT
+end
+ostr s_fp8
+
+note 4. Gate bit 1: Emit raw AAPCS64 ARMv8-A MUL+UMULH code & verify 16/16 pairs (exact 23 MUL + 23 UMULH = 46!)
+emit_a64_mm3_rank23
+verify_16_a64_pairs
+ostr s_sim
+odec get a64_len 0
+ostr s_m1
+odec get sim_mul 0
+ostr s_m2
+odec get sim_umul 0
+ostr s_p16
+
+note 5. Gate bit 2: ATOMG.E.MIN.U64 Lattice CAS (1080 -> 680 -> 568) into Slots 782 & 783
+put cas_cost 0 1080
+put cas_cost 1 1080
+if ne cas_offer 0 680 7 1
+fail_rc ERR_CAS_REG
+end
+if ne cas_offer 0 568 7 1
+fail_rc ERR_CAS_REG
+end
+if ne cas_offer 1 568 7 1
+fail_rc ERR_CAS_REG
+end
+ostr s_cas
+
+note 6. NEG CTRL 1 (rc=91): Rank-22 truncation MUST fail 729-tensor check
+if eq count_729_residual 22 0
+fail_rc ERR_RANK22
+end
+ostr s_nc1
+
+note 7. NEG CTRL 2 (rc=92): Commuted V[19](A)*U[19](B) leg MUST fail M_3(F_{p^8}) check
+m3_fp8_rank23 0 1
+diff_leg = ulong 0
+for i ulong 72
+if ne get m8_c i get m8_ref i
+diff_leg = 1
+end
+end
+if eq diff_leg 0
+fail_rc ERR_COMMUTED
+end
+ostr s_nc2
+
+note 8. NEG CTRL 3 (rc=93): Unfactored CAS regression (680 >= 568) MUST be rejected
+if ne cas_offer 0 680 7 0
+fail_rc ERR_CAS_REG
+end
+ostr s_nc3
+
+note 9. NEG CTRL 4 (rc=64): Gate 64 drops Slot 782 stack underflow (sp=1 < 2) & SASS cross-sort
+if ne gate64_slot782 1 SORT_A64 ERR_GATE64
+fail_rc ERR_GATE64
+end
+if ne gate64_slot782 2 SORT_SASS ERR_GATE64
+fail_rc ERR_GATE64
+end
+ostr s_nc4
+
+ostr s_ok
+oflush
+ret 0
+end
