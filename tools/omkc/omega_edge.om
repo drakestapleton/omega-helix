@@ -24,10 +24,14 @@ const GL_P              ulong 18446744069414584321
 const GL_EPS            ulong 4294967295
 const GL_M32            ulong 4294967295
 
-const REQ_CAP           ulong 16384
+const REQ_CAP           ulong 135168
 const RSP_CAP           ulong 2048
-const MAX_PKT_BYTES     ulong 8192
+const MAX_PKT_BYTES     ulong 131072
 const CONN_TIMEOUT_NS   ulong 2000000000
+const V2_PROOF_BYTES    ulong 100352
+const GL_NR             ulong 7
+const GL_COSET_G        ulong 7
+const NUM_QUERIES       ulong 68
 
 const SORT_SASS         ulong 1
 const SORT_A64          ulong 2
@@ -57,6 +61,8 @@ const GATE_BASIS_DROP   ulong 62
 const GATE_TOKEN_DROP   ulong 63
 const GATE_ARITY_DROP   ulong 64
 const GATE_SEAL_DROP    ulong 85
+const GATE_FRI_DROP     ulong 86
+const GATE_AIR_DROP     ulong 87
 
 note Rung-4 Motif Metadata Tables (768..783)
 global m_pop            uchar 1024
@@ -64,10 +70,10 @@ global m_push           uchar 1024
 global m_sort           uchar 1024
 
 note Zero-Allocation HTTP Request / Response & OMKP Buffers
-global req_buf          uchar 16384
+global req_buf          uchar 135168
 global rsp_buf          uchar 2048
 global rsp_len          ulong 1
-global pkt_buf          uchar 8192
+global pkt_buf          uchar 131072
 global addr_buf         uchar 16
 global one_buf          uchar 4
 global argb             uchar 512
@@ -87,6 +93,22 @@ global pos_state        ulong 8
 global pos_tmp          ulong 8
 global mul128_tmp       ulong 4
 global demo_toks        ulong 4
+note OMKP v2 (flags=0x05) 128-bit F_{p^8} STARK Verifier state (zero raw trace_c)
+global v2_w128          ulong 128
+global v2_coset         ulong 128
+global v2_w16           ulong 16
+global v2_fs            ulong 8
+global v2_gam           ulong 8
+global v2_alp           ulong 32
+global v2_roots         ulong 20
+global v2_cfinal        ulong 8
+global v2_yp            ulong 8
+global v2_ym            ulong 8
+global v2_ynext         ulong 8
+global v2_fp8_a         ulong 8
+global v2_fp8_b         ulong 8
+global v2_fp8_r         ulong 8
+global v2_dom_init      ulong 1
 
 text s_hdr      "OMEGA_EDGE_PI5_V041_SELF_TEST\n"
 text s_pin      "  basis_pin_check PASS rung4_basis_hash="
@@ -118,7 +140,7 @@ text r_409      "HTTP/1.1 409 Conflict\nContent-Type: application/json\nConnecti
 text r_422      "HTTP/1.1 422 Unprocessable Entity\nContent-Type: application/json\nConnection: close\nContent-Length: "
 text r_crlf2    "\n\n"
 
-text j_hlth1    "{\"status\":\"ok\",\"node\":\"omega-edge-pi5\",\"version\":\"v0.4.1\",\"basis_hash\":\"0x949e18774e11f38e\",\"accepted\":"
+text j_hlth1    "{\"status\":\"ok\",\"node\":\"omega-edge-pi5\",\"version\":\"v0.4.2\",\"basis_hash\":\"0x949e18774e11f38e\",\"accepted\":"
 text j_hlth2    ",\"dropped\":"
 text j_pass1    "{\"status\":\"pass\",\"code\":0,\"verb\":"
 text j_pass2    ",\"sort\":"
@@ -485,6 +507,370 @@ end
 ret 0
 end
 
+fn v2_gl_pow base ulong exp ulong to ulong
+res = ulong 1
+b = gl_red base
+e = exp
+while gt e 0 bound 65
+if ne and e 1 0
+res = gl_mul res b
+end
+b = gl_mul b b
+e = shr e 1
+end
+ret res
+end
+
+fn v2_init_domain to void
+if ne get v2_dom_init 0 0
+ret
+end
+w128 = v2_gl_pow GL_COSET_G div sub GL_P 1 128
+cur = ulong 1
+for i ulong 128
+put v2_w128 i cur
+put v2_coset i gl_mul GL_COSET_G cur
+cur = gl_mul cur w128
+end
+for k ulong 16
+put v2_w16 k get v2_w128 mul k 8
+end
+put v2_dom_init 0 1
+end
+
+fn v2_p2_mds4 off ulong to void
+a = get pos_state off
+b = get pos_state add off 1
+c = get pos_state add off 2
+d = get pos_state add off 3
+put pos_tmp off gl_add gl_add a a gl_add gl_add b gl_add b b gl_add c d
+put pos_tmp add off 1 gl_add a gl_add gl_add b b gl_add gl_add c gl_add c c d
+put pos_tmp add off 2 gl_add gl_add a b gl_add gl_add c c gl_add d gl_add d d
+put pos_tmp add off 3 gl_add gl_add a gl_add a a gl_add gl_add b c gl_add d d
+end
+
+fn v2_p2_ext to void
+v2_p2_mds4 0
+v2_p2_mds4 4
+for i ulong 4
+s = gl_add get pos_tmp i get pos_tmp add i 4
+put pos_state i gl_add get pos_tmp i s
+put pos_state add i 4 gl_add get pos_tmp add i 4 s
+end
+end
+
+fn v2_p2_int to void
+sum = ulong 0
+for i ulong 8
+sum = gl_add sum get pos_state i
+end
+for i ulong 8
+sc = shl ulong 1 add i 1
+put pos_state i gl_add sum gl_mul get pos_state i sc
+end
+end
+
+fn v2_p2_perm8 to void
+v2_p2_ext
+for r ulong 4
+for i ulong 8
+rc = gl_red add mul add r 1 0x9e3779b97f4a7c15 add mul i 131 17
+put pos_state i gl_sbox7 gl_add get pos_state i rc
+end
+v2_p2_ext
+end
+for r ulong 10
+rc = gl_red add mul add r 5 0x243f6a8885a308d3 41
+put pos_state 0 gl_sbox7 gl_add get pos_state 0 rc
+v2_p2_int
+end
+for r ulong 4
+for i ulong 8
+rc = gl_red add mul add r 16 0x13198a2e03707344 add mul i 97 23
+put pos_state i gl_sbox7 gl_add get pos_state i rc
+end
+v2_p2_ext
+end
+end
+
+fn v2_fp8_mul to void
+for k ulong 8
+put v2_fp8_r k 0
+end
+for i ulong 8
+for j ulong 8
+p = gl_mul get v2_fp8_a i get v2_fp8_b j
+s = add i j
+if lt s 8
+put v2_fp8_r s gl_add get v2_fp8_r s p
+else
+sd = sub s 8
+put v2_fp8_r sd gl_add get v2_fp8_r sd gl_mul GL_NR p
+end
+end
+end
+end
+
+fn v2_fs_absorb4 a0 ulong a1 ulong a2 ulong a3 ulong to void
+put pos_state 0 gl_add get v2_fs 0 gl_red a0
+put pos_state 1 gl_add get v2_fs 1 gl_red a1
+put pos_state 2 gl_add get v2_fs 2 gl_red a2
+put pos_state 3 gl_add get v2_fs 3 gl_red a3
+for k ulong 4
+put pos_state add k 4 get v2_fs add k 4
+end
+v2_p2_perm8
+for k ulong 8
+put v2_fs k get pos_state k
+end
+end
+
+fn v2_fs_squeeze_fp8 dst_sel ulong off ulong to void
+for k ulong 4
+if eq dst_sel 0
+put v2_gam k get v2_fs k
+else
+put v2_alp add off k get v2_fs k
+end
+end
+v2_fs_absorb4 1 2 3 4
+for k ulong 4
+if eq dst_sel 0
+put v2_gam add k 4 get v2_fs k
+else
+put v2_alp add off add k 4 get v2_fs k
+end
+end
+end
+
+note Verify 256-bit Merkle path starting from leaf digest in pos_state[0..3] against v2_roots[r_idx*4..+3]
+fn v2_verify_merkle path_off ulong n_leaves ulong pos ulong r_idx ulong to ulong
+node = add n_leaves pos
+depth = ulong 7
+if eq n_leaves 64
+depth = 6
+end
+if eq n_leaves 32
+depth = 5
+end
+if eq n_leaves 16
+depth = 4
+end
+off = path_off
+for d ulong depth bound 8
+if eq and node 1 0
+for k ulong 4
+put pos_state add k 4 pkt_r64 add off mul k 8
+end
+else
+for k ulong 4
+put pos_state add k 4 get pos_state k
+put pos_state k pkt_r64 add off mul k 8
+end
+end
+v2_p2_perm8
+off = add off 32
+node = shr node 1
+end
+rb = mul r_idx 4
+for k ulong 4
+if ne get pos_state k get v2_roots add rb k
+ret GATE_SEAL_DROP
+end
+end
+ret 0
+end
+
+note Check FRI colinearity at round r (no gl_inv!): x_r*(y_+ + y_-) + alpha_r*(y_+ - y_-) == 2*x_r*y_next
+fn v2_check_fri_colin r ulong p_pos ulong to ulong
+x_r = v2_gl_pow get v2_coset p_pos shl ulong 1 r
+two_x = gl_add x_r x_r
+for k ulong 8
+put v2_fp8_a k gl_sub get v2_yp k get v2_ym k
+put v2_fp8_b k get v2_alp add mul r 8 k
+end
+v2_fp8_mul
+for k ulong 8
+lhs = gl_add gl_mul x_r gl_add get v2_yp k get v2_ym k get v2_fp8_r k
+rhs = gl_mul two_x get v2_ynext k
+if ne lhs rhs
+ret GATE_FRI_DROP
+end
+end
+ret 0
+end
+
+note Verify AIR leaf opening + 7-level trace Merkle path -> Gate 85 (Merkle) & Gate 87 (AIR)
+fn v2_verify_query_air q_off ulong idx ulong to ulong
+p0 = pkt_r64 q_off
+p1 = pkt_r64 add q_off 8
+p2 = pkt_r64 add q_off 16
+qv = pkt_r64 add q_off 24
+put pos_state 0 p0
+put pos_state 1 p1
+put pos_state 2 p2
+put pos_state 3 qv
+put pos_state 4 idx
+put pos_state 5 0x54524143
+put pos_state 6 0
+put pos_state 7 0
+v2_p2_perm8
+if ne v2_verify_merkle add q_off 32 128 idx 0 0
+ret GATE_SEAL_DROP
+end
+x = get v2_coset idx
+t0 = gl_sub gl_sub p2 p1 p0
+t1 = gl_mul gl_sub x get v2_w16 14 gl_sub x get v2_w16 15
+num = gl_mul t0 t1
+rhs = gl_mul gl_sub v2_gl_pow x 16 1 qv
+if ne num rhs
+ret GATE_AIR_DROP
+end
+ret 0
+end
+
+note Verify one FRI round r at pkt_buf[off..]
+fn v2_verify_query_fri_r off ulong r ulong cur_p ulong cur_n ulong to ulong
+half = shr cur_n 1
+p_pos = rem cur_p half
+for k ulong 8
+v = pkt_r64 add off mul k 8
+put v2_yp k v
+put pos_state k v
+end
+for k ulong 8
+put v2_ym k pkt_r64 add add off 64 mul k 8
+end
+v2_p2_perm8
+if ne v2_verify_merkle add off 128 cur_n p_pos add r 1 0
+ret GATE_SEAL_DROP
+end
+next_off = add add off 128 mul sub 7 r 32
+if lt r 3
+yn_base = next_off
+if ge p_pos shr half 1
+yn_base = add next_off 64
+end
+for k ulong 8
+put v2_ynext k pkt_r64 add yn_base mul k 8
+end
+else
+for k ulong 8
+put v2_ynext k get v2_cfinal k
+end
+end
+ret v2_check_fri_colin r p_pos
+end
+
+note Verify round-0 FRI leaf matches p0 + gamma * qv in F_{p^8}
+fn v2_verify_r0_link q_off ulong to ulong
+p0 = pkt_r64 q_off
+qv = pkt_r64 add q_off 24
+for k ulong 8
+want = gl_mul get v2_gam k qv
+if eq k 0
+want = gl_add want p0
+end
+if ne get v2_yp k want
+ret GATE_FRI_DROP
+end
+end
+ret 0
+end
+
+note Verify one 1,472-byte OMKP v2 query opening at pkt_buf[q_off..] for index idx
+fn v2_verify_one_query q_off ulong idx ulong to ulong
+rc = v2_verify_query_air q_off idx
+if ne rc 0
+ret rc
+end
+off = add q_off 256
+cur_p = idx
+cur_n = ulong 128
+for r ulong 4
+rc = v2_verify_query_fri_r off r cur_p cur_n
+if ne rc 0
+ret rc
+end
+if eq r 0
+rc = v2_verify_r0_link q_off
+if ne rc 0
+ret rc
+end
+end
+off = add add off 128 mul sub 7 r 32
+half = shr cur_n 1
+cur_p = rem cur_p half
+cur_n = half
+end
+ret 0
+end
+
+fn v2_fs_absorb_root ri ulong r_off ulong to void
+rb = mul ri 4
+for k ulong 4
+put v2_roots add rb k pkt_r64 add r_off mul k 8
+end
+a0 = get v2_roots rb
+a1 = get v2_roots add rb 1
+a2 = get v2_roots add rb 2
+a3 = get v2_roots add rb 3
+v2_fs_absorb4 a0 a1 a2 a3
+end
+
+fn v2_fs_absorb_hdr body_end ulong to void
+for k ulong 8
+put v2_fs k 0
+end
+h0 = pkt_r64 8
+h1 = pkt_r32 4
+h2 = pkt_r32 20
+h3 = pkt_r32 0
+v2_fs_absorb4 h0 h1 h2 h3
+t0 = pkt_r32 16
+t1 = pkt_r32 24
+t2 = ulong get pkt_buf 28
+v2_fs_absorb4 t0 t1 t2 0
+p0 = pkt_r64 body_end
+p1 = pkt_r64 add body_end 8
+p2 = pkt_r64 add body_end 16
+p3 = pkt_r64 add body_end 24
+v2_fs_absorb4 p0 p1 p2 p3
+end
+
+note Full OMKP v2 (flags=0x05) 128-bit F_{p^8} STARK Verifier (zero raw trace_c)
+fn verify_omkp_v2_stark body_end ulong to ulong
+v2_init_domain
+v2_fs_absorb_hdr body_end
+r_off = add body_end 32
+for ri ulong 5
+v2_fs_absorb_root ri r_off
+if eq ri 0
+v2_fs_squeeze_fp8 0 0
+else
+v2_fs_squeeze_fp8 1 mul sub ri 1 8
+end
+r_off = add r_off 32
+end
+for k ulong 8
+put v2_cfinal k pkt_r64 add r_off mul k 8
+end
+v2_fs_absorb4 get v2_cfinal 0 get v2_cfinal 1 get v2_cfinal 2 get v2_cfinal 3
+v2_fs_absorb4 get v2_cfinal 4 get v2_cfinal 5 get v2_cfinal 6 get v2_cfinal 7
+q_base = add r_off 64
+for q ulong NUM_QUERIES bound 69
+if eq rem q 4 0
+v2_fs_absorb4 q 0x51554552 0 0
+end
+idx = and get v2_fs rem q 4 63
+rc = v2_verify_one_query add q_base mul q 1472 idx
+if ne rc 0
+ret rc
+end
+end
+ret 0
+end
+
 fn verify_omkp_packet pkt_n ulong to ulong
 if or lt pkt_n 24 gt pkt_n MAX_PKT_BYTES
 ret GATE_MAGIC_DROP
@@ -511,8 +897,12 @@ end
 
 has_seal = and flags 1
 rec_sz = ulong 0
+if eq flags 5
+rec_sz = V2_PROOF_BYTES
+else
 if ne has_seal 0
 rec_sz = 32
+end
 end
 pay_bytes = div add mul nt 10 7 8
 body_end = add 24 pay_bytes
@@ -530,9 +920,16 @@ if ne rc_tok 0
 ret rc_tok
 end
 
+if eq flags 5
+rc_v2 = verify_omkp_v2_stark body_end
+if ne rc_v2 0
+ret rc_v2
+end
+else
 if ne has_seal 0
 if ne verify_omkp_seal body_end 0
 ret GATE_SEAL_DROP
+end
 end
 end
 
@@ -590,7 +987,10 @@ if lt req_n 4
 ret 0
 end
 lim = sub req_n 3
-for i ulong lim bound 8192
+if gt lim 4096
+lim = 4096
+end
+for i ulong lim bound 4097
 if and eq get req_buf i 13 eq get req_buf add i 1 10
 if and eq get req_buf add i 2 13 eq get req_buf add i 3 10
 hend = add i 4
@@ -801,7 +1201,7 @@ if lt req_n add hend clen
 put stat_dropped 0 add get stat_dropped 0 1
 ret build_http_response 400 GATE_MAGIC_DROP
 end
-for i ulong clen bound 8192
+for i ulong clen bound 131072
 put pkt_buf i get req_buf add hend i
 end
 
@@ -817,7 +1217,7 @@ end
 if eq grc GATE_ARITY_DROP
 ret build_http_response 422 grc
 end
-if eq grc GATE_SEAL_DROP
+if or eq grc GATE_SEAL_DROP or eq grc GATE_FRI_DROP eq grc GATE_AIR_DROP
 ret build_http_response 403 grc
 end
 ret build_http_response 400 grc
@@ -1072,7 +1472,7 @@ put req_buf pos get d n
 pos = add pos 1
 end
 pos = stage_req_crlf r_crlf2 pos
-for i ulong pkt_n bound 8192
+for i ulong pkt_n bound 131072
 put req_buf pos get pkt_buf i
 pos = add pos 1
 end
