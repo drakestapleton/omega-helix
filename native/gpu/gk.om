@@ -3,13 +3,13 @@ note gk.om: general sm_121 launcher and f32 kernel emitters for the Omega LLM.
 note Needs context.om (CUDApp native/nvrm), vector.om and launch.om (CUDApp native/blackwell), vendored
 note unmodified from aien-dev/CUDApp dcba8bb8 (last change 2e242169) into native/omegallm/gpu/.
 note QMD words follow omega_blackwell_qmd.c; control words follow omega_blackwell_codegen_gemm.c.
-note Each kernel id owns a 16 KiB slot of gkcode (96 slots = 1,572,864 B); gkthr/gkgpr/gksm describe its launch shape.
-global gkcode uchar 1572864
+note Each kernel id owns a 16 KiB slot of gkcode (98 slots = 1,605,632 B); gkthr/gkgpr/gksm describe its launch shape.
+global gkcode uchar 1605632
 global gkat ulong 1
 global gkpend uint 1
-global gkthr uint 96
-global gkgpr uint 96
-global gksm uint 96
+global gkthr uint 98
+global gkgpr uint 98
+global gksm uint 98
 global gkarg uint 32
 global gkna uint 1
 global gkmd uint 2
@@ -2708,7 +2708,7 @@ if or eq i 0 eq i 2
 size = 65536
 end
 if eq i 4
-size = 1572864
+size = 1605632
 end
 if eq i 5
 size = asz
@@ -2727,8 +2727,8 @@ if not gkall
 put nverr 0 neg long 7
 ret false
 end
-r = mapwrite get gbmem 4 0 gkcode 0 1572864
-if ne r long 1572864
+r = mapwrite get gbmem 4 0 gkcode 0 1605632
+if ne r long 1605632
 ret false
 end
 gkqq

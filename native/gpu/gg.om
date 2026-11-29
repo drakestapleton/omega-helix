@@ -5132,6 +5132,441 @@ ns = sub monons t0
 ggnvfp4_pr m n k it ns
 end
 
+text ggnv4sp_shm "/tmp/omega_vfio_kern.shm"
+const GGNV4SP_MAGIC ulong 5714301938159472177
+const GGNV4SP_KSHM ulong 2097152
+global ggnv4sp_st ulong 6
+global ggnv4sp_in ulong 9
+global ggnv4sp_pm ulong 8
+global ggnv4sp_fp f64 4
+
+fn ggnv4sp_open to long
+fd = int fopen ggnv4sp_shm 0 len ggnv4sp_shm 2 0
+if lt fd 0
+ret neg long 1
+end
+ksh = mapnew fd 0 GGNV4SP_KSHM 3 1
+sc = fclose fd
+if le ksh 0
+ret neg long 2
+end
+if ne mapget ksh 0 8 GGNV4SP_MAGIC
+md = mapdrop ksh
+ret neg long 3
+end
+ret ksh
+end
+
+fn ggnv4sp_upcode ksh long to ulong
+grset 256 32 64 2 128 2
+gkslot 96
+grnvfp4sp
+base = mul ulong 96 16384
+raw = sub get gkat 0 base
+csz = mul div add raw 15 16 16
+if lt csz 512
+csz = 512
+end
+nw = div csz 4
+for i ulong nw bound 8192
+o = mul i 4
+w = ulong get gkcode add base o
+w = or w shl ulong get gkcode add base add o 1 8
+w = or w shl ulong get gkcode add base add o 2 16
+w = or w shl ulong get gkcode add base add o 3 24
+r = mapset ksh add 4096 o 4 w
+end
+ret csz
+end
+
+fn ggnv4sp_fill_in ksh long to void
+rw = get ggnv4sp_in 0
+khi = get ggnv4sp_in 1
+klo = get ggnv4sp_in 2
+aw = get ggnv4sp_in 3
+bw = get ggnv4sp_in 4
+ew = get ggnv4sp_in 5
+r = mapset ksh 65536 4 rw
+r = mapset ksh 65540 4 khi
+r = mapset ksh 65544 4 klo
+for i ulong 128
+r = mapset ksh add 65600 mul i 4 4 aw
+r = mapset ksh add 66112 mul i 4 4 bw
+end
+for i ulong 32
+r = mapset ksh add 66624 mul i 4 4 ew
+r = mapset ksh add 66752 mul i 4 4 943208504
+r = mapset ksh add 66880 mul i 4 4 943208504
+end
+end
+
+fn ggnv4sp_fire ksh long csz ulong to long
+cur = mapget ksh 8 8
+nxt = add cur 1
+r = mapset ksh 24 8 csz
+r = mapset ksh 32 8 6144
+r = mapset ksh 40 8 128
+r = mapset ksh 48 8 64
+r = mapset ksh 56 8 4096
+r = mapset ksh 64 8 8192
+cpufence
+r = mapset ksh 8 8 nxt
+cpufence
+t0 = monons
+done = false
+for p ulong 200000000
+ak = mapget ksh 16 8
+if eq ak nxt
+done = true
+break
+end
+if gt sub monons t0 long 6000000000
+break
+end
+cpurelax
+end
+if not done
+ret neg long 70
+end
+put ggnv4sp_st 0 mapget ksh 72 8
+put ggnv4sp_st 1 mapget ksh 80 8
+put ggnv4sp_st 2 mapget ksh 88 8
+ret long 0
+end
+
+fn ggnv4sp_chk ksh long rw ulong ehi f64 elo f64 to ulong
+bad = ulong 0
+for w ulong 192
+want = elo
+if lt w rw
+want = ehi
+end
+bo = add 589824 mul w 32
+for j ulong 8
+v = f64 bitcast f32 uint mapget ksh add bo mul j 4 4
+if ne v want
+bad = add bad 1
+end
+end
+end
+for s ulong 16
+if ne mapget ksh add 595968 mul s 4 4 0
+bad = add bad 1
+end
+end
+ret bad
+end
+
+fn ggnv4sp_ctrls ksh long csz ulong to ulong
+put ggnv4sp_in 6 get ggnv4sp_in 0
+put ggnv4sp_in 7 get ggnv4sp_in 1
+put ggnv4sp_in 8 get ggnv4sp_in 2
+bad = ulong 0
+note Control 1: invalid csz=100 MUST be rejected with status=22
+rc = ggnv4sp_fire ksh 100
+if or ne rc 0 ne get ggnv4sp_st 1 22
+bad = add bad 1
+end
+note Control 2: zero-operand A=0 MUST produce exact 0.0 across all 192 warps
+put ggnv4sp_in 0 0
+put ggnv4sp_in 1 1
+put ggnv4sp_in 2 1
+put ggnv4sp_in 3 0
+put ggnv4sp_in 4 572662306
+put ggnv4sp_in 5 1145324612
+ggnv4sp_fill_in ksh
+rc = ggnv4sp_fire ksh csz
+if or ne rc 0 or ne get ggnv4sp_st 1 0 ne get ggnv4sp_st 2 0
+bad = add bad 1
+else
+bad = add bad ggnv4sp_chk ksh 0 0.0f64 0.0f64
+end
+note Control 3: full-grid E2M1 Tensor Core linearity (B=1.0 -> 64.0 vs B=2.0 -> 128.0 across 1552 lanes)
+put ggnv4sp_in 3 572662306
+put ggnv4sp_in 4 572662306
+put ggnv4sp_in 5 1145324612
+ggnv4sp_fill_in ksh
+rc = ggnv4sp_fire ksh csz
+ma = f64 0.0f64
+if and eq rc 0 and eq get ggnv4sp_st 1 0 eq get ggnv4sp_st 2 0
+bad = add bad ggnv4sp_chk ksh 0 64.0f64 64.0f64
+ma = f64 bitcast f32 uint mapget ksh 589824 4
+else
+bad = add bad 1
+end
+put ggnv4sp_in 4 1145324612
+ggnv4sp_fill_in ksh
+rc = ggnv4sp_fire ksh csz
+mb = f64 0.0f64
+if and eq rc 0 and eq get ggnv4sp_st 1 0 eq get ggnv4sp_st 2 0
+bad = add bad ggnv4sp_chk ksh 0 128.0f64 128.0f64
+mb = f64 bitcast f32 uint mapget ksh 589824 4
+else
+bad = add bad 1
+end
+if or ne ma 64.0f64 ne mb 128.0f64
+bad = add bad 1
+end
+put ggnv4sp_in 0 get ggnv4sp_in 6
+put ggnv4sp_in 1 get ggnv4sp_in 7
+put ggnv4sp_in 2 get ggnv4sp_in 8
+put ggnv4sp_st 3 ulong long ma
+put ggnv4sp_st 4 ulong long mb
+ret bad
+end
+
+fn ggnv4sp_pr_tag to void
+oputc 78
+oputc 86
+oputc 70
+oputc 80
+oputc 52
+oputc 83
+oputc 80
+oputc 32
+end
+
+fn ggnv4sp_pr_scope to void
+oputc 73
+oputc 78
+oputc 82
+oputc 69
+oputc 71
+oputc 95
+oputc 79
+oputc 77
+oputc 77
+oputc 65
+oputc 95
+oputc 83
+oputc 80
+oputc 95
+oputc 49
+oputc 54
+oputc 56
+oputc 49
+oputc 50
+oputc 56
+oputc 32
+end
+
+fn ggnv4sp_pr to void
+flops = mul mul 2.0f64 f64 mul get ggnv4sp_pm 0 get ggnv4sp_pm 1 mul f64 get ggnv4sp_pm 2 f64 get ggnv4sp_pm 3
+tf = div flops mul f64 get ggnv4sp_pm 4 1000.0f64
+pct = div mul tf 100.0f64 1000.0f64
+ggnv4sp_pr_tag
+oputu get ggnv4sp_pm 0
+oputc 32
+oputu get ggnv4sp_pm 1
+oputc 32
+oputu get ggnv4sp_pm 2
+oputc 32
+oputu get ggnv4sp_pm 3
+oputc 32
+oputu get ggnv4sp_pm 4
+oputc 32
+oputu get ggnv4sp_pm 5
+oputc 32
+oputl long mul tf 100.0f64
+oputc 32
+oputl long mul pct 100.0f64
+oputc 32
+oputl long get ggnv4sp_fp 0
+oputc 32
+oputl long get ggnv4sp_fp 1
+oputc 32
+oputl long get ggnv4sp_fp 2
+oputc 32
+oputl long get ggnv4sp_fp 3
+oputc 32
+oputu 1552
+oputc 32
+oputu get ggnv4sp_pm 6
+oputc 32
+oputu get ggnv4sp_st 3
+oputc 32
+oputu get ggnv4sp_st 4
+oputc 32
+ggnv4sp_pr_scope
+if eq get ggnv4sp_pm 6 0
+oputc 80
+oputc 65
+oputc 83
+oputc 83
+oputc 10
+oflush
+ret
+end
+oputc 70
+oputc 65
+oputc 73
+oputc 76
+oputc 10
+oflush
+exit 51
+end
+
+fn ggnv4sp_ok rc long to ulong
+if ne rc 0
+ret 1
+end
+if ne get ggnv4sp_st 1 0
+ret 1
+end
+if ne get ggnv4sp_st 2 0
+ret 1
+end
+ret 0
+end
+
+fn ggnv4sp_vfio ksh long to void
+csz = ggnv4sp_upcode ksh
+bad = ggnv4sp_ctrls ksh csz
+if ne bad 0
+md = mapdrop ksh
+put ggnv4sp_pm 4 1
+put ggnv4sp_pm 5 1
+put ggnv4sp_pm 6 bad
+ggnv4sp_pr
+ret
+end
+put ggnv4sp_in 3 572662306
+put ggnv4sp_in 4 572662306
+put ggnv4sp_in 5 1145324612
+ggnv4sp_fill_in ksh
+bad = add bad ggnv4sp_ok ggnv4sp_fire ksh csz
+if ne bad 0
+md = mapdrop ksh
+put ggnv4sp_pm 4 1
+put ggnv4sp_pm 5 1
+put ggnv4sp_pm 6 bad
+ggnv4sp_pr
+ret
+end
+cns = ulong 0
+t0 = monons
+for q ulong get ggnv4sp_pm 3 bound 1000001
+bad = add bad ggnv4sp_ok ggnv4sp_fire ksh csz
+cns = add cns get ggnv4sp_st 0
+end
+put ggnv4sp_pm 5 ulong sub monons t0
+put ggnv4sp_pm 4 cns
+rw = get ggnv4sp_in 0
+bad = add bad ggnv4sp_chk ksh rw get ggnv4sp_fp 0 get ggnv4sp_fp 2
+put ggnv4sp_pm 6 bad
+put ggnv4sp_fp 1 f64 bitcast f32 uint mapget ksh 589824 4
+put ggnv4sp_fp 3 f64 bitcast f32 uint mapget ksh add 589824 mul rw 32 4
+md = mapdrop ksh
+ggnv4sp_pr
+end
+
+fn ggnv4sp_rm to void
+grset 256 32 64 2 128 2
+if not gropen 65536
+ggsetupfail
+end
+h = get gbmem 5
+base = gkbase
+r = mapset h 0 4 get ggnv4sp_in 0
+r = mapset h 4 4 get ggnv4sp_in 1
+r = mapset h 8 4 get ggnv4sp_in 2
+for i ulong 128
+r = mapset h add 64 mul i 4 4 572662306
+r = mapset h add 576 mul i 4 4 572662306
+end
+for i ulong 32
+r = mapset h add 1088 mul i 4 4 1145324612
+r = mapset h add 1216 mul i 4 4 943208504
+r = mapset h add 1344 mul i 4 4 943208504
+end
+put gkinv 0 1
+ggpt 0 base
+ggpt 1 add base 8192
+ggrun 96 4 48 1 1
+t0 = monons
+for q ulong get ggnv4sp_pm 3 bound 1000001
+ggpt 0 base
+ggpt 1 add base 8192
+ggrun 96 4 48 1 1
+end
+wns = ulong sub monons t0
+rw = get ggnv4sp_in 0
+put ggnv4sp_fp 1 f64 bitcast f32 uint mapget h 8192 4
+put ggnv4sp_fp 3 f64 bitcast f32 uint mapget h add 8192 mul rw 32 4
+bad = ulong 0
+for w ulong 192
+want = get ggnv4sp_fp 2
+if lt w rw
+want = get ggnv4sp_fp 0
+end
+bo = add 8192 mul w 32
+for j ulong 8
+if ne f64 bitcast f32 uint mapget h add bo mul j 4 4 want
+bad = add bad 1
+end
+end
+end
+put ggnv4sp_st 3 0
+put ggnv4sp_st 4 0
+put ggnv4sp_pm 4 wns
+put ggnv4sp_pm 5 wns
+put ggnv4sp_pm 6 bad
+rv = nvstop
+ggnv4sp_pr
+end
+
+fn ggnvfp4sp to void
+if ne oargc 6
+exit 2
+end
+m = oargu 2
+n = oargu 3
+k = oargu 4
+it = oargu 5
+if or eq m 0 eq n 0
+exit 2
+end
+if or eq k 0 eq it 0
+exit 2
+end
+if or gt m 65536 gt n 65536
+exit 2
+end
+if or gt k 16777216 gt it 1000000
+exit 2
+end
+if ne rem m 128 0
+exit 2
+end
+if ne rem n 128 0
+exit 2
+end
+if ne rem k 128 0
+exit 2
+end
+nstr = mul div m 16 div n 64
+bstr = div nstr 192
+rw = rem nstr 192
+kt = div k 128
+khi = mul add bstr 1 kt
+klo = mul bstr kt
+put ggnv4sp_pm 0 m
+put ggnv4sp_pm 1 n
+put ggnv4sp_pm 2 k
+put ggnv4sp_pm 3 it
+put ggnv4sp_in 0 rw
+put ggnv4sp_in 1 khi
+put ggnv4sp_in 2 klo
+put ggnv4sp_fp 0 mul f64 khi 64.0f64
+put ggnv4sp_fp 2 mul f64 klo 64.0f64
+ksh = ggnv4sp_open
+if gt ksh 0
+ggnv4sp_vfio ksh
+ret
+end
+ggnv4sp_rm
+end
+
 fn ogcmd w ulong to bool
 if eq w 27696107117441895
 put bfdec 0 1
@@ -5247,6 +5682,10 @@ ret true
 end
 if eq w 225224062574
 ggnvfp4
+ret true
+end
+if eq w 31651866452850286
+ggnvfp4sp
 ret true
 end
 if eq w 14758097674466407
