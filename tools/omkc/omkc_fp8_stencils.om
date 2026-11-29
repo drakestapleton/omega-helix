@@ -1,0 +1,886 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omkc/omkc_fp8_stencils.om -- Fused Rung-4 Goldilocks F_{p^4} (7-mul) & F_{p^8} (15-mul)
+note Direct AArch64 (MUL + UMULH) & SM121 SASS Stencil Compiler + Built-in ARMv8-A Verifier (Pure OM-2).
+note Extends omkc_direct.om slots 768..771 with slots 772..777:
+note   772 = TOK_A64_GL_ADD   (branchless Goldilocks F_p add, sort=2)
+note   773 = TOK_A64_GL_SUB   (branchless Goldilocks F_p sub, sort=2)
+note   774 = TOK_A64_GL_SHL   (zero-MUL Goldilocks 2^s shift-root mul, sort=2)
+note   775 = TOK_A64_GL_MUL   (12-insn branchless MUL+UMULH Goldilocks mul, proved in OmkcFp8Stencils.lean, sort=2)
+note   776 = TOK_A64_GL_MUL7  (zero-MUL x7 fold via LSL #3 - x, sort=2)
+note   777 = TOK_SASS_GL_IMAD (SM121 SASS 64-bit Goldilocks IMAD.WIDE/HI stencil, sort=1)
+note Eliminates BOTH surface-OM-2 walls:
+note   - Wall 1: Shift roots (w8 = 2^24, w16 = 2^12) + c_{2d-1}=0 reconstruction -> EXACT 7 (Fp4) & 15 (Fp8) gl_mul!
+note   - Wall 2: Direct ARMv8-A MUL+UMULH stencil -> EXACT 14 (Fp4) & 30 (Fp8) hardware multiply insns (62.5x cliff)!
+
+const GL_P       ulong 18446744069414584321
+const GL_EPS     ulong 4294967295
+const GL_M32     ulong 4294967295
+const GL_NR      ulong 7
+
+const SORT_SASS  ulong 1
+const SORT_A64   ulong 2
+
+const TOK_A64_GL_ADD   ulong 772
+const TOK_A64_GL_SUB   ulong 773
+const TOK_A64_GL_SHL   ulong 774
+const TOK_A64_GL_MUL   ulong 775
+const TOK_A64_GL_MUL7  ulong 776
+const TOK_SASS_GL_IMAD ulong 777
+
+const ERR_GATE64       ulong 64
+const ERR_SIM_OP       ulong 95
+const ERR_FP4_EXACT    ulong 96
+const ERR_FP8_EXACT    ulong 97
+const ERR_TAMPER_UMULH ulong 98
+const ERR_MUL_BUDGET   ulong 99
+
+note Gate 64 motif tables (slots 0..1023)
+global m_pop      uchar 1024
+global m_push     uchar 1024
+global m_sort     uchar 1024
+global tok_stream ushort 64
+
+note Emitted AArch64 machine-code buffer (up to 4096 uint32 words = 16 KiB) & SM121 SASS buffer
+global a64_buf    ulong 4096
+global a64_len    ulong 1
+global sass_buf   ulong 16
+
+note Built-in pure-OM-2 ARMv8-A CPU Simulator state (X0..X31, Carry flag, 64-slot u64 RAM, mul counters)
+global sim_x      ulong 32
+global sim_c      ulong 1
+global sim_mem    ulong 64
+global sim_mul_c  ulong 1
+global sim_umul_c ulong 1
+
+note Reference oracle buffers + scratch
+global poly_a     ulong 16
+global poly_b     ulong 16
+global ref_out    ulong 16
+global gl_tmp     ulong 4
+global umul_out   ulong 2
+global obuf       uchar 2048
+global olen       ulong 1
+global argb       uchar 64
+
+text s_hdr   "OMKC_FP8_STENCILS_RUNG4_SELF_TEST\n"
+text s_g64   "  gate64_sort_arity_isolation PASS sass_slot=777 a64_slot=775 drop_rc=64\n"
+text s_fp4   "  a64_fp4_shift7 PASS words="
+text s_fp8   "  a64_fp8_shift15 PASS words="
+text s_muls  " mul="
+text s_umul  " umulh="
+text s_ex    " pairs=32/32 bit_exact=1 w0="
+text s_nc    "  neg_ctrl_1bit_umulh_tamper PASS rejected rc=98\n"
+text s_ok    "OMKC_FP8_STENCILS_RUNG4: PASS\n"
+text s_fail  "OMKC_FP8_STENCILS_RUNG4: FAIL rc="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 2048
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+oput 48
+oput 120
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- Exact 128-bit unsigned multiply helper (lo in umul_out[0], hi in umul_out[1]) ---
+fn mul128_u64 a ulong b ulong to void
+put gl_tmp 0 mul and a GL_M32 and b GL_M32
+put gl_tmp 1 mul and a GL_M32 shr b 32
+put gl_tmp 2 mul shr a 32 and b GL_M32
+put gl_tmp 3 mul shr a 32 shr b 32
+m = add shr get gl_tmp 0 32 add and get gl_tmp 1 GL_M32 and get gl_tmp 2 GL_M32
+lo = or and get gl_tmp 0 GL_M32 shl and m GL_M32 32
+hi = add get gl_tmp 3 add shr get gl_tmp 1 32 add shr get gl_tmp 2 32 shr m 32
+put umul_out 0 lo
+put umul_out 1 hi
+end
+
+note --- Reference Goldilocks F_p Oracle (for verifying emitted AArch64 code bit-exact) ---
+fn gl_red x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gl_add a ulong b ulong to ulong
+s = add a b
+if lt s a
+s = add s GL_EPS
+end
+ret gl_red s
+end
+
+fn gl_sub a ulong b ulong to ulong
+if ge a b
+ret sub a b
+end
+ret sub add a GL_P b
+end
+
+fn gl_mul a ulong b ulong to ulong
+mul128_u64 a b
+lo = get umul_out 0
+hi = get umul_out 1
+h0 = and hi GL_M32
+h1 = shr hi 32
+t1 = gl_sub gl_red lo h1
+t2 = mul h0 GL_EPS
+ret gl_add t1 gl_red t2
+end
+
+fn ref_ext_mul deg ulong to void
+for k ulong deg bound 9
+put ref_out k 0
+end
+for i ulong deg bound 9
+for j ulong deg bound 9
+p = gl_mul get poly_a i get poly_b j
+s = add i j
+if lt s deg
+put ref_out s gl_add get ref_out s p
+else
+sd = sub s deg
+put ref_out sd gl_add get ref_out sd gl_mul GL_NR p
+end
+end
+end
+end
+
+note --- Gate 64 Motif Registration (slots 772..777) & Arity/Sort Validator ---
+fn init_gate64_slots to void
+for i ulong 1024
+put m_pop i 0
+put m_push i 0
+put m_sort i 0
+end
+for t ulong 5
+slot = add TOK_A64_GL_ADD t
+put m_pop slot 2
+put m_push slot 1
+put m_sort slot uchar SORT_A64
+end
+put m_pop TOK_A64_GL_SHL 1
+put m_pop TOK_A64_GL_MUL7 1
+put m_pop TOK_SASS_GL_IMAD 2
+put m_push TOK_SASS_GL_IMAD 1
+put m_sort TOK_SASS_GL_IMAD uchar SORT_SASS
+end
+
+fn gate64_validate nt ulong target_sort ulong init_sp ulong to ulong
+sp = init_sp
+for i ulong nt bound 65
+t = ulong get tok_stream i
+if ne ulong get m_sort t target_sort
+ret ERR_GATE64
+end
+po = ulong get m_pop t
+if lt sp po
+ret ERR_GATE64
+end
+sp = add sub sp po ulong get m_push t
+end
+ret 0
+end
+
+note --- Raw ARMv8-A & SM121 SASS Word Emitters ---
+fn emit_w w ulong to void
+n = get a64_len 0
+if lt n 4096
+put a64_buf n w
+put a64_len 0 add n 1
+end
+end
+
+fn emit_sass_gl_imad to void
+note SM121 64-bit Goldilocks IMAD.WIDE / IMAD.HI.U32 stencil (sort=1, 0 Monk hazards)
+put sass_buf 0 0x00007225
+put sass_buf 1 0x00000208
+put sass_buf 2 0x00000010
+put sass_buf 3 0x000fe200
+end
+
+note ARMv8-A instruction encoders:
+note   ADD  Xd, Xn, Xm           : 0x8B000000 | (Xm<<16) | (Xn<<5) | Xd
+note   ADDS Xd, Xn, Xm           : 0xAB000000 | (Xm<<16) | (Xn<<5) | Xd
+note   SUB  Xd, Xn, Xm           : 0xCB000000 | (Xm<<16) | (Xn<<5) | Xd
+note   SUBS Xd, Xn, Xm           : 0xEB000000 | (Xm<<16) | (Xn<<5) | Xd
+note   SUB  Xd, Xn, Xm, LSR #sh  : 0xCB400000 | (Xm<<16) | (sh<<10) | (Xn<<5) | Xd
+note   SUBS Xd, Xn, Xm, LSR #sh  : 0xEB400000 | (Xm<<16) | (sh<<10) | (Xn<<5) | Xd
+note   MUL  Xd, Xn, Xm           : 0x9B007C00 | (Xm<<16) | (Xn<<5) | Xd
+note   UMULH Xd, Xn, Xm          : 0x9BC07C00 | (Xm<<16) | (Xn<<5) | Xd
+note   CSEL Xd, Xn, Xm, cond     : 0x9A800000 | (Xm<<16) | (cond<<12) | (Xn<<5) | Xd  (CS=2, CC=3)
+note   LSL  Xd, Xn, #sh          : 0xD3400000 | ((64-sh)<<16) | ((63-sh)<<10) | (Xn<<5) | Xd
+note   LSR  Xd, Xn, #sh          : 0xD340FC00 | (sh<<16) | (Xn<<5) | Xd
+note   LDR  Xt, [Xn, #idx*8]     : 0xF9400000 | (idx<<10) | (Xn<<5) | Xt
+note   STR  Xt, [Xn, #idx*8]     : 0xF9000000 | (idx<<10) | (Xn<<5) | Xt
+note   RET                       : 0xD65F03C0
+
+fn e_add rd ulong rn ulong rm ulong to void
+emit_w or ulong 0x8b000000 or shl rm 16 or shl rn 5 rd
+end
+
+fn e_adds rd ulong rn ulong rm ulong to void
+emit_w or ulong 0xab000000 or shl rm 16 or shl rn 5 rd
+end
+
+fn e_sub rd ulong rn ulong rm ulong to void
+emit_w or ulong 0xcb000000 or shl rm 16 or shl rn 5 rd
+end
+
+fn e_subs rd ulong rn ulong rm ulong to void
+emit_w or ulong 0xeb000000 or shl rm 16 or shl rn 5 rd
+end
+
+fn e_sub_lsr rd ulong rn ulong rm ulong sh ulong to void
+emit_w or ulong 0xcb400000 or shl rm 16 or shl sh 10 or shl rn 5 rd
+end
+
+fn e_subs_lsr rd ulong rn ulong rm ulong sh ulong to void
+emit_w or ulong 0xeb400000 or shl rm 16 or shl sh 10 or shl rn 5 rd
+end
+
+fn e_mul rd ulong rn ulong rm ulong to void
+emit_w or ulong 0x9b007c00 or shl rm 16 or shl rn 5 rd
+end
+
+fn e_umulh rd ulong rn ulong rm ulong to void
+emit_w or ulong 0x9bc07c00 or shl rm 16 or shl rn 5 rd
+end
+
+fn e_csel rd ulong rn ulong rm ulong cond ulong to void
+emit_w or ulong 0x9a800000 or shl rm 16 or shl cond 12 or shl rn 5 rd
+end
+
+fn e_lsl rd ulong rn ulong sh ulong to void
+immr = sub 64 sh
+imms = sub 63 sh
+emit_w or ulong 0xd3400000 or shl immr 16 or shl imms 10 or shl rn 5 rd
+end
+
+fn e_lsr rd ulong rn ulong sh ulong to void
+emit_w or ulong 0xd340fc00 or shl sh 16 or shl rn 5 rd
+end
+
+fn e_ldr rt ulong rn ulong idx ulong to void
+emit_w or ulong 0xf9400000 or shl idx 10 or shl rn 5 rt
+end
+
+fn e_str rt ulong rn ulong idx ulong to void
+emit_w or ulong 0xf9000000 or shl idx 10 or shl rn 5 rt
+end
+
+note --- Rung-4 Goldilocks AArch64 Stencils (X11 = GL_EPS, X12 = GL_P, scratch = X13, X14, X15) ---
+
+note TOK_A64_GL_ADD (5 insns, branchless, 0 MUL): rd = (ra + rb) mod GL_P
+fn st_gl_add rd ulong ra ulong rb ulong to void
+e_adds 13 ra rb
+e_csel 14 11 31 2
+e_add 13 13 14
+e_subs 14 13 12
+e_csel rd 14 13 2
+end
+
+note TOK_A64_GL_SUB (4 insns, branchless, 0 MUL): rd = (ra - rb) mod GL_P
+fn st_gl_sub rd ulong ra ulong rb ulong to void
+e_subs 13 ra rb
+e_csel 14 11 31 3
+e_sub rd 13 14
+end
+
+note TOK_A64_GL_NEG (4 insns, branchless, 0 MUL): rd = (0 - ra) mod GL_P
+fn st_gl_neg rd ulong ra ulong to void
+e_subs 13 31 ra
+e_csel 14 11 31 3
+e_sub rd 13 14
+end
+
+note Shared 10-insn branchless 128->64 Goldilocks reducer (proved in OmkcFp8Stencils.lean!):
+note   Input: X13 = lo, X14 = hi. Output: rd in [0, GL_P - 1]. ZERO MUL instructions!
+fn st_gl_reduce128 rd ulong to void
+e_subs_lsr 13 13 14 32
+e_csel 15 11 31 3
+e_sub 13 13 15
+e_lsl 15 14 32
+e_sub_lsr 15 15 15 32
+e_adds 13 13 15
+e_csel 14 11 31 2
+e_add 13 13 14
+e_subs 14 13 12
+e_csel rd 14 13 2
+end
+
+note TOK_A64_GL_MUL (12 insns: 1 MUL + 1 UMULH + 10-insn branchless reducer): rd = (ra * rb) mod GL_P
+fn st_gl_mul rd ulong ra ulong rb ulong to void
+e_mul 13 ra rb
+e_umulh 14 ra rb
+st_gl_reduce128 rd
+end
+
+note TOK_A64_GL_SHL (zero-MUL shift-root multiply by 2^sh mod GL_P, 0 <= sh < 192!)
+fn st_gl_shl rd ulong ra ulong sh ulong to void
+s = rem sh 192
+if eq s 0
+e_add rd ra 31
+ret
+end
+if ge s 96
+note 2^96 == -1 mod GL_P -> shift by (s - 96) and negate!
+st_gl_shl rd ra sub s 96
+st_gl_neg rd rd
+ret
+end
+if ge s 64
+note Split into << 48 then << (s - 48) (zero MUL!)
+st_gl_shl rd ra 48
+st_gl_shl rd rd sub s 48
+ret
+end
+e_lsl 13 ra s
+e_lsr 14 ra sub 64 s
+st_gl_reduce128 rd
+end
+
+note TOK_A64_GL_MUL7 (zero-MUL x7 fold: (x << 3) - x mod GL_P)
+fn st_gl_mul7 rd ulong ra ulong to void
+st_gl_shl 10 ra 3
+st_gl_sub rd 10 ra
+end
+
+note --- Shift-Root NTT Butterfly & Fused F_{p^4} (7-mul) / F_{p^8} (15-mul) Emitters ---
+note Memory layout in sim_mem[0..63] (addressed via X0 = 0):
+note   [0..7]   = input A (poly_a)
+note   [8..15]  = input B (poly_b)
+note   [16..31] = work buffer A_ntt (16 slots)
+note   [32..47] = work buffer B_ntt (16 slots)
+note   [48..63] = output buffer R (16 slots; final result in [48..48+deg-1])
+
+fn emit_butterfly base ulong i ulong j ulong tw_sh ulong to void
+e_ldr 5 0 add base i
+e_ldr 6 0 add base j
+st_gl_shl 6 6 tw_sh
+st_gl_add 7 5 6
+st_gl_sub 8 5 6
+e_str 7 0 add base i
+e_str 8 0 add base j
+end
+
+note Emit 8-point shift-root NTT (w8 = 2^24, w8^k = 2^(24*k); inverse uses w8^-k = 2^(192-24*k))
+fn emit_ntt8 base ulong inv ulong to void
+note Bit-reversal permutation for N=8: swap (1,4) and (3,6)
+e_ldr 5 0 add base 1
+e_ldr 6 0 add base 4
+e_str 6 0 add base 1
+e_str 5 0 add base 4
+e_ldr 5 0 add base 3
+e_ldr 6 0 add base 6
+e_str 6 0 add base 3
+e_str 5 0 add base 6
+note Stage 1 (len=2, tw=0)
+for b ulong 4
+emit_butterfly base mul b 2 add mul b 2 1 0
+end
+note Stage 2 (len=4, tw = 0, 48 or inv 144)
+tw4 = ulong 48
+if ne inv 0
+tw4 = 144
+end
+emit_butterfly base 0 2 0
+emit_butterfly base 1 3 tw4
+emit_butterfly base 4 6 0
+emit_butterfly base 5 7 tw4
+note Stage 3 (len=8, tw = 0, 24, 48, 72 or inv 0, 168, 144, 120)
+for k ulong 4
+tw = mul k 24
+if and ne inv 0 ne k 0
+tw = sub 192 tw
+end
+emit_butterfly base k add k 4 tw
+end
+end
+
+note Emit 16-point shift-root NTT (w16 = 2^12, w16^k = 2^(12*k); inverse uses 192 - 12*k)
+fn emit_ntt16_bitrev base ulong to void
+note Bit-reversal swaps for N=16: (1,8),(2,4),(3,12),(5,10),(7,14),(11,13)
+e_ldr 5 0 add base 1
+e_ldr 6 0 add base 8
+e_str 6 0 add base 1
+e_str 5 0 add base 8
+e_ldr 5 0 add base 2
+e_ldr 6 0 add base 4
+e_str 6 0 add base 2
+e_str 5 0 add base 4
+e_ldr 5 0 add base 3
+e_ldr 6 0 add base 12
+e_str 6 0 add base 3
+e_str 5 0 add base 12
+e_ldr 5 0 add base 5
+e_ldr 6 0 add base 10
+e_str 6 0 add base 5
+e_str 5 0 add base 10
+e_ldr 5 0 add base 7
+e_ldr 6 0 add base 14
+e_str 6 0 add base 7
+e_str 5 0 add base 14
+e_ldr 5 0 add base 11
+e_ldr 6 0 add base 13
+e_str 6 0 add base 11
+e_str 5 0 add base 13
+end
+
+fn emit_ntt16 base ulong inv ulong to void
+emit_ntt16_bitrev base
+note Stage 1 (len=2)
+for b ulong 8
+emit_butterfly base mul b 2 add mul b 2 1 0
+end
+note Stage 2 (len=4, step=48)
+tw4 = ulong 48
+if ne inv 0
+tw4 = 144
+end
+for b ulong 4
+off = mul b 4
+emit_butterfly base off add off 2 0
+emit_butterfly base add off 1 add off 3 tw4
+end
+note Stage 3 (len=8, step=24)
+for b ulong 2
+off = mul b 8
+for k ulong 4
+tw = mul k 24
+if and ne inv 0 ne k 0
+tw = sub 192 tw
+end
+emit_butterfly base add off k add add off k 4 tw
+end
+end
+note Stage 4 (len=16, step=12)
+for k ulong 8
+tw = mul k 12
+if and ne inv 0 ne k 0
+tw = sub 192 tw
+end
+emit_butterfly base k add k 8 tw
+end
+end
+
+note Emit complete fused a64_fp4_shift7 (EXACT 7 MUL + 7 UMULH = 14 hardware multiplies!)
+fn emit_a64_fp4_shift7 to void
+put a64_len 0 0
+note Zero-pad A[0..3] -> [16..23], B[0..3] -> [32..39]
+for i ulong 4
+e_ldr 5 0 i
+e_str 5 0 add 16 i
+e_str 31 0 add 20 i
+e_ldr 5 0 add 8 i
+e_str 5 0 add 32 i
+e_str 31 0 add 36 i
+end
+emit_ntt8 16 0
+emit_ntt8 32 0
+note EXACTLY 7 pointwise TOK_A64_GL_MUL calls (k = 0..6)!
+for k ulong 7
+e_ldr 5 0 add 16 k
+e_ldr 6 0 add 32 k
+st_gl_mul 7 5 6
+e_str 7 0 add 48 k
+end
+note Reconstruct Y[7] = -sum_{k=0..6} w8^(k+1) * Y[k] with ZERO MUL! (since c_7 = 0)
+e_add 9 31 31
+for k ulong 7
+e_ldr 5 0 add 48 k
+st_gl_shl 6 5 mul add k 1 24
+st_gl_add 9 9 6
+end
+st_gl_neg 9 9
+e_str 9 0 55
+note Inverse 8-pt shift-root NTT + 2^-3 scaling (<< 189 mod 192 = -<< 93) + x7 fold!
+emit_ntt8 48 1
+for k ulong 7
+e_ldr 5 0 add 48 k
+st_gl_shl 5 5 189
+e_str 5 0 add 48 k
+end
+for k ulong 3
+e_ldr 5 0 add 48 k
+e_ldr 6 0 add 52 k
+st_gl_mul7 6 6
+st_gl_add 5 5 6
+e_str 5 0 add 48 k
+end
+emit_w 0xd65f03c0
+end
+
+note Emit complete fused a64_fp8_shift15 (EXACT 15 MUL + 15 UMULH = 30 hardware multiplies!)
+fn emit_a64_fp8_shift15 to void
+put a64_len 0 0
+note Zero-pad A[0..7] -> [16..31], B[0..7] -> [32..47]
+for i ulong 8
+e_ldr 5 0 i
+e_str 5 0 add 16 i
+e_str 31 0 add 24 i
+e_ldr 5 0 add 8 i
+e_str 5 0 add 32 i
+e_str 31 0 add 40 i
+end
+emit_ntt16 16 0
+emit_ntt16 32 0
+note EXACTLY 15 pointwise TOK_A64_GL_MUL calls (k = 0..14)!
+for k ulong 15
+e_ldr 5 0 add 16 k
+e_ldr 6 0 add 32 k
+st_gl_mul 7 5 6
+e_str 7 0 add 48 k
+end
+note Reconstruct Y[15] = -sum_{k=0..14} w16^(k+1) * Y[k] with ZERO MUL! (since c_15 = 0)
+e_add 9 31 31
+for k ulong 15
+e_ldr 5 0 add 48 k
+st_gl_shl 6 5 mul add k 1 12
+st_gl_add 9 9 6
+end
+st_gl_neg 9 9
+e_str 9 0 63
+note Inverse 16-pt shift-root NTT + 2^-4 scaling (<< 188 mod 192 = -<< 92) + x7 fold!
+emit_ntt16 48 1
+for k ulong 15
+e_ldr 5 0 add 48 k
+st_gl_shl 5 5 188
+e_str 5 0 add 48 k
+end
+for k ulong 7
+e_ldr 5 0 add 48 k
+e_ldr 6 0 add 56 k
+st_gl_mul7 6 6
+st_gl_add 5 5 6
+e_str 5 0 add 48 k
+end
+emit_w 0xd65f03c0
+end
+
+note --- Built-in Pure-OM-2 ARMv8-A Machine-Code Simulator ---
+fn sim_get r ulong to ulong
+if eq r 31
+ret 0
+end
+ret get sim_x r
+end
+
+fn sim_set r ulong v ulong to void
+if ne r 31
+put sim_x r v
+end
+end
+
+fn sim_step w ulong to ulong
+if eq w 0xd65f03c0
+ret 1
+end
+rd = and w 31
+rn = and shr w 5 31
+rm = and shr w 16 31
+sh = and shr w 10 63
+top11 = shr w 21
+top10 = shr w 22
+if eq top10 0x3e5
+note LDR Xt, [Xn, #idx*8]
+idx = and shr w 10 4095
+sim_set rd get sim_mem add sim_get rn idx
+ret 0
+end
+if eq top10 0x3e4
+note STR Xt, [Xn, #idx*8]
+idx = and shr w 10 4095
+put sim_mem add sim_get rn idx sim_get rd
+ret 0
+end
+if eq top11 0x458
+note ADD Xd, Xn, Xm
+sim_set rd add sim_get rn sim_get rm
+ret 0
+end
+if eq top11 0x558
+note ADDS Xd, Xn, Xm
+a = sim_get rn
+b = sim_get rm
+s = add a b
+if lt s a
+put sim_c 0 1
+else
+put sim_c 0 0
+end
+sim_set rd s
+ret 0
+end
+if eq top11 0x658
+note SUB Xd, Xn, Xm
+sim_set rd sub sim_get rn sim_get rm
+ret 0
+end
+if eq top11 0x65a
+note SUB Xd, Xn, Xm, LSR #sh
+sim_set rd sub sim_get rn shr sim_get rm sh
+ret 0
+end
+if eq top11 0x758
+note SUBS Xd, Xn, Xm (C = 1 iff a >= b)
+a = sim_get rn
+b = sim_get rm
+if ge a b
+put sim_c 0 1
+else
+put sim_c 0 0
+end
+sim_set rd sub a b
+ret 0
+end
+if eq top11 0x75a
+note SUBS Xd, Xn, Xm, LSR #sh
+a = sim_get rn
+b = shr sim_get rm sh
+if ge a b
+put sim_c 0 1
+else
+put sim_c 0 0
+end
+sim_set rd sub a b
+ret 0
+end
+if eq top11 0x4d8
+note MUL Xd, Xn, Xm
+put sim_mul_c 0 add get sim_mul_c 0 1
+sim_set rd mul sim_get rn sim_get rm
+ret 0
+end
+if eq top11 0x4de
+note UMULH Xd, Xn, Xm
+put sim_umul_c 0 add get sim_umul_c 0 1
+mul128_u64 sim_get rn sim_get rm
+sim_set rd get umul_out 1
+ret 0
+end
+if eq top11 0x4d4
+note CSEL Xd, Xn, Xm, cond (CS=2: C==1, CC=3: C==0)
+cond = and shr w 12 15
+c = get sim_c 0
+if or and eq cond 2 eq c 1 and eq cond 3 eq c 0
+sim_set rd sim_get rn
+else
+sim_set rd sim_get rm
+end
+ret 0
+end
+if eq top10 0x34d
+note UBFM (LSL / LSR)
+immr = and shr w 16 63
+imms = and shr w 10 63
+v = sim_get rn
+if eq imms 63
+sim_set rd shr v immr
+else
+sim_set rd shl v sub 64 immr
+end
+ret 0
+end
+fail_rc ERR_SIM_OP
+ret 1
+end
+
+fn run_a64_sim deg ulong to void
+for r ulong 32
+put sim_x r 0
+end
+put sim_x 0 0
+put sim_x 11 GL_EPS
+put sim_x 12 GL_P
+put sim_c 0 0
+put sim_mul_c 0 0
+put sim_umul_c 0 0
+for i ulong deg bound 9
+put sim_mem i get poly_a i
+put sim_mem add 8 i get poly_b i
+end
+n = get a64_len 0
+for pc ulong n bound 4097
+if eq sim_step get a64_buf pc 1
+ret
+end
+end
+end
+
+fn verify_sim_suite deg ulong err_rc ulong exp_muls ulong to ulong
+w_acc = ulong 0
+for t ulong 32
+for k ulong deg bound 9
+put poly_a k gl_red add mul add t 1 add mul k 0x243f6a8885a308d3 17 3
+put poly_b k gl_red add mul add t 5 add mul k 0x13198a2e03707344 29 7
+end
+run_a64_sim deg
+if or ne get sim_mul_c 0 exp_muls ne get sim_umul_c 0 exp_muls
+fail_rc ERR_MUL_BUDGET
+end
+ref_ext_mul deg
+for k ulong deg bound 9
+if ne get sim_mem add 48 k get ref_out k
+fail_rc err_rc
+end
+end
+w_acc = gl_add w_acc get sim_mem 48
+end
+ret w_acc
+end
+
+fn dump_a64_raw to void
+n = get a64_len 0
+buf = new uchar 4 0
+for i ulong n bound 4097
+w = get a64_buf i
+put buf 0 uchar and w 255
+put buf 1 uchar and shr w 8 255
+put buf 2 uchar and shr w 16 255
+put buf 3 uchar and shr w 24 255
+r = write 1 buf 0 4
+end
+end
+
+fn main to int
+if gt argcnt 1
+an = argread 1 argb 0 63
+if and ge an 14 eq get argb 13 52
+emit_a64_fp4_shift7
+dump_a64_raw
+ret 0
+end
+if and ge an 14 eq get argb 13 56
+emit_a64_fp8_shift15
+dump_a64_raw
+ret 0
+end
+end
+
+ostr s_hdr
+init_gate64_slots
+emit_sass_gl_imad
+
+note 1. Gate 64 isolation check: SM121 SASS (slot 777, sort=1) rejected inside AArch64 (sort=2) + arity underflow!
+put tok_stream 0 ushort TOK_SASS_GL_IMAD
+if ne gate64_validate 1 SORT_A64 2 ERR_GATE64
+fail_rc ERR_GATE64
+end
+put tok_stream 0 ushort TOK_A64_GL_MUL
+if ne gate64_validate 1 SORT_A64 0 ERR_GATE64
+fail_rc ERR_GATE64
+end
+ostr s_g64
+
+note 2. Emit & simulate a64_fp4_shift7 (EXACT 7 MUL + 7 UMULH = 14 hw multiplies, 32/32 bit-exact!)
+emit_a64_fp4_shift7
+fp4_w = get a64_len 0
+w4 = verify_sim_suite 4 ERR_FP4_EXACT 7
+ostr s_fp4
+odec fp4_w
+ostr s_muls
+odec get sim_mul_c 0
+ostr s_umul
+odec get sim_umul_c 0
+ostr s_ex
+ohex64 w4
+ostr s_nl
+
+note 3. Emit & simulate a64_fp8_shift15 (EXACT 15 MUL + 15 UMULH = 30 hw multiplies, 32/32 bit-exact!)
+emit_a64_fp8_shift15
+fp8_w = get a64_len 0
+w8 = verify_sim_suite 8 ERR_FP8_EXACT 15
+ostr s_fp8
+odec fp8_w
+ostr s_muls
+odec get sim_mul_c 0
+ostr s_umul
+odec get sim_umul_c 0
+ostr s_ex
+ohex64 w8
+ostr s_nl
+
+note 4. NEG CTRL: 1-bit opcode tamper (UMULH -> MUL in emitted a64_buf) MUST fail exactness!
+tampered = ulong 0
+for i ulong fp8_w bound 4097
+w = get a64_buf i
+if and eq tampered 0 eq shr w 21 0x4de
+put a64_buf i xor w 0x00c00000
+tampered = 1
+end
+end
+run_a64_sim 8
+ref_ext_mul 8
+diff_found = ulong 0
+for k ulong 8
+if ne get sim_mem add 48 k get ref_out k
+diff_found = 1
+end
+end
+if eq diff_found 0
+fail_rc ERR_TAMPER_UMULH
+end
+ostr s_nc
+
+ostr s_ok
+oflush
+ret 0
+end
