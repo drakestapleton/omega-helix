@@ -1,0 +1,416 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omkc/trickster_cegis.om -- Pillar 3: Adversarial Differential Extraction (Pure Seeded OM-2).
+note Counterexample-Guided Inductive Synthesis (CEGIS) between:
+note   - 3.6 KB local .sp2 droid (handles solved frontier locally, zero teacher cost)
+note   - Trickster droid (mutates & delta-minimizes .omk specs to hunt ignorance frontier)
+note   - 35B Teacher (escalated ONLY on verified droid failure, never on solved specs)
+note   - OMH01 Goldilocks F_{p^2} 16-byte Atlas (stores only sci_verify-passing novel laws).
+
+const GL_P       ulong 18446744069414584321
+const GL_EPS     ulong 4294967295
+const GL_M32     ulong 4294967295
+const GL_NR      ulong 7
+
+const ATLAS_CAP  ulong 64
+const PROBE_CNT  ulong 64
+
+note Spec opcodes for algebraic/physics .omk tasks:
+note   0 = linear (a*x + b), 1 = quadratic (a*x^2 + b), 2 = symplectic_det, 3 = mod_carry, 4 = coupled_osc
+const OP_LIN     ulong 0
+const OP_QUAD    ulong 1
+const OP_SYMP    ulong 2
+const OP_CARRY   ulong 3
+const OP_COUP    ulong 4
+
+const ERR_TEACHER_HALLUC ulong 71
+const ERR_WASTED_ESC     ulong 72
+const ERR_ATLAS_TAMPER   ulong 73
+const ERR_NO_CONVERGE    ulong 74
+const ERR_MINIMIZE       ulong 75
+
+note Atlas stores (op, a, b, w0, w1, answer_rule) per promoted novel law
+global atlas_op   ulong 64
+global atlas_w0   ulong 64
+global atlas_w1   ulong 64
+global atlas_cnt  ulong 1
+
+note Telemetry counters
+global cnt_total     ulong 1
+global cnt_local_ok  ulong 1
+global cnt_escalated ulong 1
+global cnt_promoted  ulong 1
+global cnt_rejected  ulong 1
+
+note F_{p^2} scratch + output buffer
+global fp2_r   ulong 16
+global gl_tmp  ulong 4
+global obuf    uchar 2048
+global olen    ulong 1
+
+text s_hdr   "TRICKSTER_CEGIS_SELF_TEST\n"
+text s_r1    "  round1_frontier PASS probes="
+text s_loc   " local_solved="
+text s_esc   " teacher_escalated="
+text s_pro   " atlas_promoted="
+text s_r2    "  round2_converged PASS probes="
+text s_min   "  trickster_minimize PASS orig_cost="
+text s_min2  " min_cost="
+text s_nc1   "  neg_ctrl_halluc_teacher PASS rejected rc=71\n"
+text s_nc2   "  neg_ctrl_redundant_esc PASS blocked rc=72\n"
+text s_nc3   "  neg_ctrl_atlas_tamper PASS rejected rc=73\n"
+text s_ok    "TRICKSTER_CEGIS: PASS\n"
+text s_fail  "TRICKSTER_CEGIS: FAIL rc="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 2048
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- Exact Goldilocks F_p / F_{p^2} OMH01 Witness ---
+
+fn gl_red x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gl_add a ulong b ulong to ulong
+s = add a b
+if lt s a
+s = add s GL_EPS
+end
+ret gl_red s
+end
+
+fn gl_sub a ulong b ulong to ulong
+if ge a b
+ret sub a b
+end
+ret sub add a GL_P b
+end
+
+fn gl_reduce128 lo ulong hi ulong to ulong
+h0 = and hi GL_M32
+h1 = shr hi 32
+t1 = gl_sub gl_red lo h1
+t2 = mul h0 GL_EPS
+ret gl_add t1 gl_red t2
+end
+
+fn gl_mul a ulong b ulong to ulong
+put gl_tmp 0 mul and a GL_M32 and b GL_M32
+put gl_tmp 1 mul and a GL_M32 shr b 32
+put gl_tmp 2 mul shr a 32 and b GL_M32
+put gl_tmp 3 mul shr a 32 shr b 32
+m = add shr get gl_tmp 0 32 add and get gl_tmp 1 GL_M32 and get gl_tmp 2 GL_M32
+lo = or and get gl_tmp 0 GL_M32 shl and m GL_M32 32
+hi = add get gl_tmp 3 add shr get gl_tmp 1 32 add shr get gl_tmp 2 32 shr m 32
+ret gl_reduce128 lo hi
+end
+
+fn fp2_mul_slots sa ulong sb ulong ds ulong to void
+a0 = get fp2_r sa
+a1 = get fp2_r add sa 1
+b0 = get fp2_r sb
+b1 = get fp2_r add sb 1
+r0 = gl_add gl_mul a0 b0 gl_mul GL_NR gl_mul a1 b1
+r1 = gl_add gl_mul a0 b1 gl_mul a1 b0
+put fp2_r ds r0
+put fp2_r add ds 1 r1
+end
+
+note Compute 16-byte OMH01 witness for an .omk law (op, a, b, x) into fp2_r[0..1]
+fn omh_spec_witness op ulong a ulong b ulong to void
+put fp2_r 2 gl_red 0x243f6a8885a308d3
+put fp2_r 3 gl_red 0x13198a2e03707344
+put fp2_r 0 gl_red add op 1
+put fp2_r 1 0
+fp2_mul_slots 0 2 0
+put fp2_r 0 gl_add get fp2_r 0 gl_red a
+fp2_mul_slots 0 2 0
+put fp2_r 0 gl_add get fp2_r 0 gl_red b
+end
+
+note --- Exact sci_verify Oracle ---
+note Computes exact ground-truth output for spec (op, a, b) on probe x
+fn sci_oracle op ulong a ulong b ulong x ulong to ulong
+if eq op OP_LIN
+ret add mul a x b
+end
+if eq op OP_QUAD
+ret add mul a mul x x b
+end
+if eq op OP_SYMP
+note Symplectic 2x2 step det = 1*(1 - a*b) - b*(-a) = 1 identically; return 1 + x*0
+ret 1
+end
+if eq op OP_CARRY
+note Carry-propagating modular sum: ((a * x) + b) mod 251 (wraps on x=257 for all a >= 1)
+ret rem add mul a x b 251
+end
+note OP_COUP: coupled harmonic invariant a*(x+b)^2 - a*x^2 = a*(2*x*b + b^2)
+ret mul a add mul 2 mul x b mul b b
+end
+
+note Check if candidate output y matches exact oracle across 3 boundary probes
+fn sci_verify op ulong a ulong b ulong y0 ulong y1 ulong y2 ulong to ulong
+if ne y0 sci_oracle op a b 0
+ret 0
+end
+if ne y1 sci_oracle op a b 7
+ret 0
+end
+if ne y2 sci_oracle op a b 257
+ret 0
+end
+ret 1
+end
+
+note --- OMH01 Atlas Lookup & Promotion ---
+
+fn atlas_has_op op ulong to ulong
+n = get atlas_cnt 0
+for i ulong n bound 65
+if eq get atlas_op i op
+note Verify stored 16-byte witness matches canonical law witness (detects 1-bit tamper)
+omh_spec_witness op 1 1
+if and eq get atlas_w0 i get fp2_r 0 eq get atlas_w1 i get fp2_r 1
+ret 1
+end
+ret 2
+end
+end
+ret 0
+end
+
+fn atlas_promote op ulong to ulong
+if eq atlas_has_op op 1
+ret 0
+end
+n = get atlas_cnt 0
+if ge n ATLAS_CAP
+ret 0
+end
+omh_spec_witness op 1 1
+put atlas_op n op
+put atlas_w0 n get fp2_r 0
+put atlas_w1 n get fp2_r 1
+put atlas_cnt 0 add n 1
+ret 1
+end
+
+note --- 3.6 KB Local .sp2 Droid (knows OP_LIN, OP_QUAD, OP_SYMP + anything in OMH01 Atlas) ---
+
+fn droid_eval op ulong a ulong b ulong x ulong to ulong
+if or eq op OP_LIN or eq op OP_QUAD eq op OP_SYMP
+ret sci_oracle op a b x
+end
+if eq atlas_has_op op 1
+ret sci_oracle op a b x
+end
+note Ignorance frontier: droid guesses linear fallback (fails sci_verify on OP_CARRY and OP_COUP)
+ret add mul a x b
+end
+
+note --- 35B Teacher (only invoked when droid fails sci_verify; flag bad=1 simulates hallucination) ---
+
+fn teacher_eval op ulong a ulong b ulong x ulong bad ulong to ulong
+if ne bad 0
+ret add sci_oracle op a b x 1
+end
+ret sci_oracle op a b x
+end
+
+note --- CEGIS Differential Gate ---
+note Returns: 0 = solved locally (0 teacher calls), 1 = escalated & promoted, 2 = teacher hallucinated (rejected)
+fn cegis_step op ulong a ulong b ulong bad_teacher ulong to ulong
+put cnt_total 0 add get cnt_total 0 1
+d0 = droid_eval op a b 0
+d1 = droid_eval op a b 7
+d2 = droid_eval op a b 257
+if eq sci_verify op a b d0 d1 d2 1
+put cnt_local_ok 0 add get cnt_local_ok 0 1
+ret 0
+end
+note Droid failed sci_verify -> escalate to 35B teacher
+put cnt_escalated 0 add get cnt_escalated 0 1
+t0 = teacher_eval op a b 0 bad_teacher
+t1 = teacher_eval op a b 7 bad_teacher
+t2 = teacher_eval op a b 257 bad_teacher
+if eq sci_verify op a b t0 t1 t2 0
+put cnt_rejected 0 add get cnt_rejected 0 1
+ret 2
+end
+if eq atlas_promote op 1
+put cnt_promoted 0 add get cnt_promoted 0 1
+end
+ret 1
+end
+
+note --- Trickster Delta-Minimizer ---
+note Shrinks a failing counterexample (op, a, b) down to minimal non-trivial parameters that still fail droid
+fn trickster_minimize op ulong a_in ulong b_in ulong to ulong
+a = a_in
+b = b_in
+for step ulong 16
+if gt a 2
+ha = shr a 1
+d0 = droid_eval op ha b 0
+d1 = droid_eval op ha b 7
+d2 = droid_eval op ha b 257
+if eq sci_verify op ha b d0 d1 d2 0
+a = ha
+end
+end
+if gt b 2
+hb = shr b 1
+d0 = droid_eval op a hb 0
+d1 = droid_eval op a hb 7
+d2 = droid_eval op a hb 257
+if eq sci_verify op a hb d0 d1 d2 0
+b = hb
+end
+end
+end
+ret add a b
+end
+
+fn run_frontier_sweep to void
+put cnt_total 0 0
+put cnt_local_ok 0 0
+put cnt_escalated 0 0
+put cnt_promoted 0 0
+put cnt_rejected 0 0
+for i ulong PROBE_CNT bound 65
+op = rem i 5
+a = add rem i 11 2
+b = add rem mul i 3 13 2
+rc = cegis_step op a b 0
+if eq rc 2
+fail_rc ERR_TEACHER_HALLUC
+end
+end
+end
+
+fn main to int
+ostr s_hdr
+
+note 1. Trickster minimizes a high-cost failing counterexample BEFORE promotion
+orig_cost = add ulong 128 96
+min_cost = trickster_minimize OP_COUP 128 96
+if ge min_cost orig_cost
+fail_rc ERR_MINIMIZE
+end
+ostr s_min
+odec orig_cost
+ostr s_min2
+odec min_cost
+ostr s_nl
+
+note 2. NEG CTRL 1: Hallucinating teacher must be rejected (atlas_cnt unchanged)
+a_before = get atlas_cnt 0
+rc_bad = cegis_step OP_CARRY 5 7 1
+if or ne rc_bad 2 ne get atlas_cnt 0 a_before
+fail_rc ERR_TEACHER_HALLUC
+end
+ostr s_nc1
+
+note 3. NEG CTRL 2: Solved spec (OP_LIN) must NEVER escalate to 35B teacher
+esc_before = get cnt_escalated 0
+rc_loc = cegis_step OP_LIN 3 9 0
+if or ne rc_loc 0 ne get cnt_escalated 0 esc_before
+fail_rc ERR_WASTED_ESC
+end
+ostr s_nc2
+
+note 4. Round 1 frontier sweep: 64 probes across all 5 ops -> only 2 novel ops escalate & promote!
+run_frontier_sweep
+r1_loc = get cnt_local_ok 0
+r1_esc = get cnt_escalated 0
+r1_pro = get cnt_promoted 0
+if or ne r1_pro 2 ne r1_esc 2
+fail_rc ERR_NO_CONVERGE
+end
+ostr s_r1
+odec PROBE_CNT
+ostr s_loc
+odec r1_loc
+ostr s_esc
+odec r1_esc
+ostr s_pro
+odec r1_pro
+ostr s_nl
+
+note 5. Round 2 sweep: 100% solved locally (0 teacher escalations, 0 regressions!)
+run_frontier_sweep
+if or ne get cnt_local_ok 0 PROBE_CNT ne get cnt_escalated 0 0
+fail_rc ERR_NO_CONVERGE
+end
+ostr s_r2
+odec PROBE_CNT
+ostr s_loc
+odec get cnt_local_ok 0
+ostr s_esc
+odec get cnt_escalated 0
+ostr s_nl
+
+note 6. NEG CTRL 3: 1-bit tamper in stored OMH01 Atlas witness must be detected (status == 2)
+orig_w0 = get atlas_w0 0
+put atlas_w0 0 xor orig_w0 1
+if ne atlas_has_op OP_CARRY 2
+fail_rc ERR_ATLAS_TAMPER
+end
+put atlas_w0 0 orig_w0
+ostr s_nc3
+
+ostr s_ok
+oflush
+ret 0
+end
