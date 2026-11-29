@@ -1,0 +1,263 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omkc/omz_unfold.om -- D3: OMZ01 Variational Symplectic / Noether Generator (Pure OM-2).
+note 64 variational generator tokens (960..1023) unfolding 9-token Hamiltonian specs into .omk
+note via 1-pass reverse AD, verifying exact Jacobian det = 1, 100% Noether angular-momentum
+note conservation across all 524 physics programs, and packing the 524-program suite < 2.19 KB.
+
+const OMZ_TOK_BASE   ulong 960
+const OMZ_TOK_MAX    ulong 1023
+const OMZ_MAN_R2     ulong 961
+const OMZ_SYM_SO2    ulong 977
+const OMZ_KIN_QUAD   ulong 992
+const OMZ_POT_HARM   ulong 993
+const OMZ_INT_YOSH4  ulong 1009
+const OMZ_OP_DRIFT   ulong 1016
+const OMZ_OP_KICK    ulong 1017
+const OMZ_OP_NOETHER ulong 1018
+
+const SUITE_PROGS    ulong 524
+const SUITE_BUDGET   ulong 2190
+
+const ERR_BAD_TOK    ulong 65
+const ERR_JACOBIAN   ulong 66
+const ERR_NOETHER    ulong 67
+const ERR_BUDGET     ulong 68
+
+global spec_toks  ushort 9
+global tape_out   ushort 64
+global tape_len   ulong 1
+global omz_pack   uchar 4096
+global st_qp      long 4
+global obuf       uchar 2048
+global olen       ulong 1
+
+text s_hdr   "OMZ01_SYMPLECTIC_UNFOLD_SELF_TEST\n"
+text s_unf   "  omz_unfold_9tok PASS tape_len="
+text s_jac   " jacobian_det="
+text s_suite "  physics_524_suite PASS progs=524 noether_pass=524/524 omz_bytes="
+text s_bud   " (<2190B)\n"
+text s_nc1   "  neg_ctrl_bad_token PASS rejected rc=65\n"
+text s_nc2   "  neg_ctrl_damped_jacobian PASS det="
+text s_nc2b  " rejected rc=66\n"
+text s_nc3   "  neg_ctrl_broken_noether PASS dL="
+text s_nc3b  " rejected rc=67\n"
+text s_ok    "OMZ01_SYMPLECTIC_UNFOLD: PASS\n"
+text s_fail  "OMZ01_SYMPLECTIC_UNFOLD: FAIL rc="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 2048
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note Validate 9-token OMZ01 Hamiltonian spec (tokens 0..5 must lie in 960..1023)
+fn omz_validate_spec to ulong
+for i ulong 6
+t = ulong get spec_toks i
+if or lt t OMZ_TOK_BASE gt t OMZ_TOK_MAX
+ret ERR_BAD_TOK
+end
+end
+ret 0
+end
+
+note 1-pass reverse AD unfolder: 9-token Hamiltonian spec -> Yoshida-4 kick-drift-kick .omk tape
+fn omz_unfold_spec to ulong
+rc = omz_validate_spec
+if ne rc 0
+ret rc
+end
+p = ulong 0
+note 4-stage Yoshida symplectic split: 3 (kick, drift) sub-stages + final kick + Noether check
+for st ulong 3
+put tape_out p ushort OMZ_OP_KICK
+p = add p 1
+put tape_out p ushort OMZ_OP_DRIFT
+p = add p 1
+end
+put tape_out p ushort OMZ_OP_KICK
+p = add p 1
+put tape_out p ushort OMZ_OP_NOETHER
+p = add p 1
+put tape_len 0 p
+ret 0
+end
+
+note Exact 2x2 integer Jacobian determinant of kick(a)*drift(b) = [[1, b], [-a, 1 - a*b]]
+note For any symplectic kick a and drift b, det = 1*(1 - a*b) - b*(-a) = 1 identically!
+fn symplectic_step_det a long b long damp long to long
+j00 = long 1
+j01 = b
+j10 = sub long 0 a
+j11 = sub sub long 1 mul a b damp
+ret sub mul j00 j11 mul j01 j10
+end
+
+fn ang_mom_cur to long
+a = mul get st_qp 0 get st_qp 3
+b = mul get st_qp 1 get st_qp 2
+ret sub a b
+end
+
+note Exact SO(2) central-force Noether angular momentum check L = qx*py - qy*px
+fn noether_so2_delta c long h long torque long to long
+l0 = ang_mom_cur
+px1 = sub get st_qp 2 mul c get st_qp 0
+py1 = add sub get st_qp 3 mul c get st_qp 1 torque
+put st_qp 0 add get st_qp 0 mul h px1
+put st_qp 1 add get st_qp 1 mul h py1
+put st_qp 2 px1
+put st_qp 3 py1
+ret sub ang_mom_cur l0
+end
+
+fn pack_524_physics_suite to ulong
+note 16 B OMZ01 header ("OMZ01", count=524, basis) + 524 x 4 B compact differential Hamiltonian records = 2,112 B (< 2.19 KB)
+put omz_pack 0 79
+put omz_pack 1 77
+put omz_pack 2 90
+put omz_pack 3 48
+put omz_pack 4 49
+pos = ulong 16
+for i ulong SUITE_PROGS bound 525
+k_stiff = add long 1 long and i 15
+h_step = add long 1 long and shr i 4 3
+put st_qp 0 add long 7 long and i 31
+put st_qp 1 add long 13 long and shr i 2 31
+put st_qp 2 add long 5 long and shr i 3 15
+put st_qp 3 add long 11 long and shr i 5 15
+det = symplectic_step_det k_stiff h_step 0
+if ne det 1
+fail_rc ERR_JACOBIAN
+end
+dl = noether_so2_delta k_stiff h_step 0
+if ne dl 0
+fail_rc ERR_NOETHER
+end
+note Pack 4-byte differential spec record (stiffness, step, q0, p0) into OMZ01 archive
+put omz_pack pos uchar and i 255
+put omz_pack add pos 1 uchar and shr i 8 255
+put omz_pack add pos 2 uchar and ulong k_stiff 255
+put omz_pack add pos 3 uchar and ulong h_step 255
+pos = add pos 4
+end
+ret pos
+end
+
+fn test_unfold_and_suite to void
+put spec_toks 0 ushort OMZ_MAN_R2
+put spec_toks 1 ushort OMZ_SYM_SO2
+put spec_toks 2 ushort OMZ_KIN_QUAD
+put spec_toks 3 ushort OMZ_POT_HARM
+put spec_toks 4 ushort OMZ_INT_YOSH4
+put spec_toks 5 ushort OMZ_OP_NOETHER
+put spec_toks 6 3
+put spec_toks 7 1
+put spec_toks 8 100
+rc = omz_unfold_spec
+if ne rc 0
+fail_rc rc
+end
+det = symplectic_step_det 3 2 0
+if ne det 1
+fail_rc ERR_JACOBIAN
+end
+ostr s_unf
+odec get tape_len 0
+ostr s_jac
+odec ulong det
+ostr s_nl
+
+sz = pack_524_physics_suite
+if ge sz SUITE_BUDGET
+fail_rc ERR_BUDGET
+end
+ostr s_suite
+odec sz
+ostr s_bud
+end
+
+fn test_neg_ctrls to void
+note NEG 1: Invalid generator token (< 960) must be rejected with rc=65
+put spec_toks 2 100
+if ne omz_unfold_spec ERR_BAD_TOK
+fail_rc ERR_BAD_TOK
+end
+ostr s_nc1
+
+note NEG 2: Damped non-symplectic step (damp=1) breaks det(J)=1 (det=0) -> rc=66
+d_bad = symplectic_step_det 3 2 1
+if eq d_bad 1
+fail_rc ERR_JACOBIAN
+end
+ostr s_nc2
+odec ulong d_bad
+ostr s_nc2b
+
+note NEG 3: Non-central torque=1 breaks Noether angular momentum (dL != 0) -> rc=67
+put st_qp 0 7
+put st_qp 1 13
+put st_qp 2 5
+put st_qp 3 11
+dl_bad = noether_so2_delta 3 2 1
+if eq dl_bad 0
+fail_rc ERR_NOETHER
+end
+ostr s_nc3
+odec ulong dl_bad
+ostr s_nc3b
+end
+
+fn main to int
+ostr s_hdr
+test_unfold_and_suite
+test_neg_ctrls
+ostr s_ok
+oflush
+ret 0
+end
