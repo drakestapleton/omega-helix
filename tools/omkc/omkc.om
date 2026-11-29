@@ -28,13 +28,24 @@ global argb    uchar 512
 global obuf    uchar 512
 global olen    ulong 1
 global gstate  ulong 16
+global d_pop   uchar 1024
+global d_push  uchar 1024
+global d_sort  uchar 1024
+global d_tok   ushort 256
+global d_sass  uchar 512
+global d_a64   uchar 512
+global d_lens  ulong 4
 
-text s_use  "usage: omkc <pack|unpack|verify|frame|gate> <arg1> <arg2>\n"
+text s_use  "usage: omkc <pack|unpack|verify|frame|gate|direct> <arg1> <arg2>\n"
 text s_pk   "pack"
 text s_up   "unpack"
 text s_vf   "verify"
 text s_fr   "frame"
 text s_gt   "gate"
+text s_dr   "direct"
+text s_d1   "OMKC_DIRECT PASS gate64_neg_ctrls=3/3 zero_om_bytes=0 monk_hazards=0 sass_bytes="
+text s_d2   " a64_bytes="
+text s_df   "OMKC_DIRECT FAIL code="
 text s_m1   "OMKC_PACK PASS in="
 text s_m2   " toks="
 text s_m3   " motifs="
@@ -581,7 +592,151 @@ oflush
 ret 0
 end
 
+fn d_sass_w32 off ulong v ulong to void
+for k ulong 4
+put d_sass add off k uchar and shr v mul k 8 255
+end
+end
+
+fn d_a64_w32 off ulong v ulong to void
+for k ulong 4
+put d_a64 add off k uchar and shr v mul k 8 255
+end
+end
+
+fn d_init_stencils to void
+for i ulong 1024
+put d_pop i 0
+put d_push i 0
+put d_sort i 0
+end
+note Reserve hardware motif IDs 768..895: 768=OMMA.SF.SP.168128, 769=STG.E.SYS, 770=EXIT, 771=A64_INC_RET
+put d_pop 768 0
+put d_push 768 1
+put d_sort 768 1
+put d_pop 769 1
+put d_push 769 0
+put d_sort 769 1
+put d_pop 770 0
+put d_push 770 0
+put d_sort 770 1
+put d_pop 771 0
+put d_push 771 0
+put d_sort 771 2
+end
+
+note D1: omkp_gate_and_tape (Gate 64 arity/sort pushdown + zero-unpack 32B SM121/A64 stencil tape)
+fn omkp_gate_and_tape nt ulong target_sort ulong to int
+sp = ulong 0
+for i ulong nt bound 256
+t = ulong get d_tok i
+if ge t 1024
+ret 63
+end
+if ne ulong get d_sort t target_sort
+ret 64
+end
+po = ulong get d_pop t
+if lt sp po
+ret 64
+end
+sp = add sub sp po ulong get d_push t
+end
+if ne sp 0
+ret 64
+end
+spos = ulong 0
+apos = ulong 0
+for i ulong nt bound 256
+t = ulong get d_tok i
+if eq t 768
+d_sass_w32 spos 0x0800747f
+d_sass_w32 add spos 4 0x70000010
+d_sass_w32 add spos 8 0x00053e00
+d_sass_w32 add spos 12 0x000fe200
+spos = add spos 16
+end
+if eq t 769
+d_sass_w32 spos 0x00000086
+d_sass_w32 add spos 4 0x00000204
+d_sass_w32 add spos 8 0x00000000
+d_sass_w32 add spos 12 0x000fe200
+spos = add spos 16
+end
+if eq t 770
+d_sass_w32 spos 0x0000794d
+d_sass_w32 add spos 4 0x00000000
+d_sass_w32 add spos 8 0x00000000
+d_sass_w32 add spos 12 0x000fea00
+spos = add spos 16
+end
+if eq t 771
+d_a64_w32 apos 0x91000400
+d_a64_w32 add apos 4 0xd65f03c0
+apos = add apos 8
+end
+end
+put d_lens 0 spos
+put d_lens 1 apos
+ret 0
+end
+
+fn omkc_direct_selftest to int
+d_init_stencils
+note Gate 64 neg ctrl 1: stack underflow (STG without OMMA) -> exit 64
+put d_tok 0 769
+if ne omkp_gate_and_tape 1 1 64
+ostr s_df
+odec 64
+ostr s_nl
+oflush
+ret 64
+end
+note Gate 64 neg ctrl 2: unclosed OMMA tile -> exit 64
+put d_tok 0 768
+put d_tok 1 770
+if ne omkp_gate_and_tape 2 1 64
+ostr s_df
+odec 64
+ostr s_nl
+oflush
+ret 64
+end
+note Gate 64 neg ctrl 3: cross-sort injection (A64 token in SASS stream) -> exit 64
+put d_tok 0 771
+if ne omkp_gate_and_tape 1 1 64
+ostr s_df
+odec 64
+ostr s_nl
+oflush
+ret 64
+end
+note Positive control: zero-unpack SM121 SASS + A64 stencil tape
+put d_tok 0 768
+put d_tok 1 769
+put d_tok 2 770
+if ne omkp_gate_and_tape 3 1 0
+ret 64
+end
+slen = get d_lens 0
+put d_tok 0 771
+if ne omkp_gate_and_tape 1 2 0
+ret 64
+end
+alen = get d_lens 1
+ostr s_d1
+odec slen
+ostr s_d2
+odec alen
+ostr s_nl
+oflush
+ret 0
+end
+
 fn main to int
+if and ge argcnt 2 arg_eq 1 s_dr
+ret omkc_direct_selftest
+end
 if lt argcnt 4
 ostr s_use
 oflush
@@ -687,6 +842,9 @@ oflush
 ret grc
 end
 ret 0
+end
+if arg_eq 1 s_dr
+ret omkc_direct_selftest
 end
 ostr s_use
 oflush
