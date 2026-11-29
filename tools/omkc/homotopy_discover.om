@@ -1,0 +1,443 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omkc/homotopy_discover.om -- Zero-Pretrained Continuous Homotopy Bilinear Algorithm Discovery (Pure OM-2).
+note Discovers Karatsuba's 3-multiply F_{p^2} multiplication (down from 4 naive multiplies, -25% gl_mul)
+note purely from random-init continuous gradient flow + beta-annealed integrality penalty:
+note   E(U,V,W) = 0.5 * ||sum_r u_r (x) v_r (x) w_r - T||^2 + beta * sum_theta theta^2 * (theta^2 - 1)^2
+note Then snaps to discrete {-1, 0, 1}, verifies exact 0 tensor residual, and gates against
+note naive 4-mul Goldilocks F_{p^2} across 16 pairs (16-byte OMH01 witness match).
+note Negative controls: rank-2 impossibility refusal (rc=91) + 1-entry mutant refusal (rc=92).
+
+const GL_P       ulong 18446744069414584321
+const GL_EPS     ulong 4294967295
+const GL_M32     ulong 4294967295
+const GL_NR      ulong 7
+
+const ERR_NO_DISC   ulong 90
+const ERR_RANK2_BAD ulong 91
+const ERR_MUTANT    ulong 92
+const ERR_OMH_DIFF  ulong 93
+
+note Target tensor T[i*6 + j*3 + k] for (a0 + a1*u)(b0 + b1*u) -> (p0=a0*b0, p1=a0*b1+a1*b0, p2=a1*b1)
+global tgt_t  f64 12
+note Continuous factors for rank R <= 3: U[3*2], V[3*2], W[3*3]
+global f_u    f64 6
+global f_v    f64 6
+global f_w    f64 9
+global g_u    f64 6
+global g_v    f64 6
+global g_w    f64 9
+note Snapped discrete {-1, 0, 1} factors
+global d_u    long 6
+global d_v    long 6
+global d_w    long 9
+
+note PRNG state + Goldilocks scratch + output buffer
+global rng_st ulong 1
+global gl_tmp ulong 4
+global fp2_r  ulong 16
+global obuf   uchar 2048
+global olen   ulong 1
+
+text s_hdr   "HOMOTOPY_BILINEAR_DISCOVERY_SELF_TEST\n"
+text s_disc  "  homotopy_discover_karatsuba PASS rank=3 (vs naive=4, -25% mul) restarts="
+text s_steps " steps="
+text s_omh   "  omh01_fp2_gate PASS pairs=16/16 bit_exact=1 w0="
+text s_nc1   "  neg_ctrl_rank2_impossible PASS residual_nonzero=1 rc=91\n"
+text s_nc2   "  neg_ctrl_1entry_mutant PASS rejected rc=92\n"
+text s_ok    "HOMOTOPY_BILINEAR_DISCOVERY: PASS\n"
+text s_fail  "HOMOTOPY_BILINEAR_DISCOVERY: FAIL rc="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 2048
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+oput 48
+oput 120
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- Deterministic SplitMix/LCG PRNG in [-1.2, 1.2] ---
+fn rng_next_f64 to f64
+s = add mul get rng_st 0 6364136223846793005 1442695040888963407
+put rng_st 0 s
+u = ulong and shr s 32 65535
+x = div f64 u 65535.0f64
+ret mul sub mul x 2.0f64 1.0f64 1.2f64
+end
+
+note --- Exact Goldilocks F_p / F_{p^2} ---
+fn gl_red x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gl_add a ulong b ulong to ulong
+s = add a b
+if lt s a
+s = add s GL_EPS
+end
+ret gl_red s
+end
+
+fn gl_sub a ulong b ulong to ulong
+if ge a b
+ret sub a b
+end
+ret sub add a GL_P b
+end
+
+fn gl_reduce128 lo ulong hi ulong to ulong
+h0 = and hi GL_M32
+h1 = shr hi 32
+t1 = gl_sub gl_red lo h1
+t2 = mul h0 GL_EPS
+ret gl_add t1 gl_red t2
+end
+
+fn gl_mul a ulong b ulong to ulong
+put gl_tmp 0 mul and a GL_M32 and b GL_M32
+put gl_tmp 1 mul and a GL_M32 shr b 32
+put gl_tmp 2 mul shr a 32 and b GL_M32
+put gl_tmp 3 mul shr a 32 shr b 32
+m = add shr get gl_tmp 0 32 add and get gl_tmp 1 GL_M32 and get gl_tmp 2 GL_M32
+lo = or and get gl_tmp 0 GL_M32 shl and m GL_M32 32
+hi = add get gl_tmp 3 add shr get gl_tmp 1 32 add shr get gl_tmp 2 32 shr m 32
+ret gl_reduce128 lo hi
+end
+
+note Multiply a field element by discrete coeff c in {-1, 0, 1} using 0 field multiplies!
+fn gl_scale_trit x ulong c long to ulong
+if eq c 1
+ret x
+end
+if eq c sub long 0 1
+if eq x 0
+ret 0
+end
+ret sub GL_P x
+end
+ret 0
+end
+
+note --- Target Karatsuba Tensor T (2 x 2 x 3) ---
+fn init_target_tensor to void
+for idx ulong 12
+put tgt_t idx 0.0f64
+end
+note p0 = a0 * b0 -> T[0,0,0] = 1
+put tgt_t 0 1.0f64
+note p1 = a0 * b1 + a1 * b0 -> T[0,1,1] = 1, T[1,0,1] = 1
+put tgt_t 4 1.0f64
+put tgt_t 7 1.0f64
+note p2 = a1 * b1 -> T[1,1,2] = 1
+put tgt_t 11 1.0f64
+end
+
+fn init_random_factors rank ulong to void
+for i ulong mul rank 2 bound 7
+put f_u i rng_next_f64
+put f_v i rng_next_f64
+end
+for i ulong mul rank 3 bound 10
+put f_w i rng_next_f64
+end
+end
+
+note Derivative of integrality potential g(x) = x^2 * (x^2 - 1)^2 is 2*x*(x^2 - 1)*(3*x^2 - 1)
+fn int_grad x f64 to f64
+x2 = mul x x
+ret mul mul 2.0f64 x mul sub x2 1.0f64 sub mul 3.0f64 x2 1.0f64
+end
+
+fn clip_val x f64 to f64
+if lt x sub 0.0f64 1.5f64
+ret sub 0.0f64 1.5f64
+end
+if gt x 1.5f64
+ret 1.5f64
+end
+ret x
+end
+
+global cur_ijk ulong 3
+
+fn eval_term r ulong to f64
+ui = add mul r 2 get cur_ijk 0
+vj = add mul r 2 get cur_ijk 1
+wk = add mul r 3 get cur_ijk 2
+ret mul mul get f_u ui get f_v vj get f_w wk
+end
+
+fn add_g_r r ulong err f64 to void
+ui = add mul r 2 get cur_ijk 0
+vj = add mul r 2 get cur_ijk 1
+wk = add mul r 3 get cur_ijk 2
+fu = get f_u ui
+fv = get f_v vj
+fw = get f_w wk
+put g_u ui add get g_u ui mul err mul fv fw
+put g_v vj add get g_v vj mul err mul fu fw
+put g_w wk add get g_w wk mul err mul fu fv
+end
+
+fn accum_grad_entry rank ulong i ulong j ulong k ulong to void
+put cur_ijk 0 i
+put cur_ijk 1 j
+put cur_ijk 2 k
+pred = 0.0f64
+for r ulong rank bound 4
+pred = add pred eval_term r
+end
+err = sub pred get tgt_t add add mul i 6 mul j 3 k
+for r ulong rank bound 4
+add_g_r r err
+end
+end
+
+note One continuous homotopy gradient step at inverse-temperature beta
+fn homotopy_grad_step rank ulong lr f64 beta f64 to void
+for idx ulong 6
+put g_u idx 0.0f64
+put g_v idx 0.0f64
+end
+for idx ulong 9
+put g_w idx 0.0f64
+end
+for i ulong 2
+for j ulong 2
+for k ulong 3
+accum_grad_entry rank i j k
+end
+end
+end
+for idx ulong mul rank 2 bound 7
+x = get f_u idx
+gx = add get g_u idx mul beta int_grad x
+put f_u idx clip_val sub x mul lr gx
+y = get f_v idx
+gy = add get g_v idx mul beta int_grad y
+put f_v idx clip_val sub y mul lr gy
+end
+for idx ulong mul rank 3 bound 10
+z = get f_w idx
+gz = add get g_w idx mul beta int_grad z
+put f_w idx clip_val sub z mul lr gz
+end
+end
+
+note Tropical snap (beta -> inf): quantize continuous scalar to {-1, 0, 1}
+fn snap_trit x f64 to long
+if gt x 0.5f64
+ret 1
+end
+if lt x sub 0.0f64 0.5f64
+ret sub long 0 1
+end
+ret 0
+end
+
+fn snap_all rank ulong to void
+for idx ulong mul rank 2 bound 7
+put d_u idx snap_trit get f_u idx
+put d_v idx snap_trit get f_v idx
+end
+for idx ulong mul rank 3 bound 10
+put d_w idx snap_trit get f_w idx
+end
+end
+
+note Exact integer check: does discrete (d_u, d_v, d_w) match T identically across all 12 entries?
+fn check_discrete_exact rank ulong to ulong
+for i ulong 2
+for j ulong 2
+for k ulong 3
+t_idx = add add mul i 6 mul j 3 k
+acc = long 0
+for r ulong rank bound 4
+u_ri = get d_u add mul r 2 i
+v_rj = get d_v add mul r 2 j
+w_rk = get d_w add mul r 3 k
+acc = add acc mul mul u_ri v_rj w_rk
+end
+want = long 0
+if gt get tgt_t t_idx 0.5f64
+want = 1
+end
+if ne acc want
+ret 0
+end
+end
+end
+end
+ret 1
+end
+
+note Run multi-start continuous homotopy solver; returns restart count (1..max_restarts) on exact discovery, 0 on fail
+fn run_homotopy_solver rank ulong max_restarts ulong to ulong
+for rest ulong max_restarts bound 257
+init_random_factors rank
+for st ulong 240 bound 241
+beta = mul div f64 st 240.0f64 0.08f64
+homotopy_grad_step rank 0.06f64 beta
+if eq rem st 40 39
+snap_all rank
+if eq check_discrete_exact rank 1
+ret add rest 1
+end
+end
+end
+end
+ret 0
+end
+
+note Execute discovered 3-multiply algorithm in Goldilocks F_{p^2} (r0 = p0 + 7*p2, r1 = p1) -> fp2_r[0..1]
+fn exec_discovered_fp2 a0 ulong a1 ulong b0 ulong b1 ulong to void
+p0 = ulong 0
+p1 = ulong 0
+p2 = ulong 0
+for r ulong 3
+ua = gl_add gl_scale_trit a0 get d_u mul r 2 gl_scale_trit a1 get d_u add mul r 2 1
+vb = gl_add gl_scale_trit b0 get d_v mul r 2 gl_scale_trit b1 get d_v add mul r 2 1
+m = gl_mul ua vb
+p0 = gl_add p0 gl_scale_trit m get d_w mul r 3
+p1 = gl_add p1 gl_scale_trit m get d_w add mul r 3 1
+p2 = gl_add p2 gl_scale_trit m get d_w add mul r 3 2
+end
+put fp2_r 0 gl_add p0 gl_mul GL_NR p2
+put fp2_r 1 p1
+end
+
+note Naive 4-multiply Goldilocks F_{p^2} oracle -> fp2_r[2..3]
+fn exec_naive_fp2 a0 ulong a1 ulong b0 ulong b1 ulong to void
+r0 = gl_add gl_mul a0 b0 gl_mul GL_NR gl_mul a1 b1
+r1 = gl_add gl_mul a0 b1 gl_mul a1 b0
+put fp2_r 2 r0
+put fp2_r 3 r1
+end
+
+fn gate_fp2_16 to ulong
+w_acc = ulong 0
+for p ulong 16
+a0 = gl_red add mul p 0x243f6a8885a308d3 17
+a1 = gl_red add mul p 0x13198a2e03707344 31
+b0 = gl_red add mul p 0xa4093822299f31d0 43
+b1 = gl_red add mul p 0x082efa98ec4e6c89 59
+exec_discovered_fp2 a0 a1 b0 b1
+exec_naive_fp2 a0 a1 b0 b1
+if ne get fp2_r 0 get fp2_r 2
+fail_rc ERR_OMH_DIFF
+end
+if ne get fp2_r 1 get fp2_r 3
+fail_rc ERR_OMH_DIFF
+end
+w_acc = gl_add w_acc get fp2_r 0
+end
+ret w_acc
+end
+
+fn main to int
+ostr s_hdr
+init_target_tensor
+put rng_st 0 0x9e3779b97f4a7c15
+
+note 1. Discover Karatsuba rank-3 bilinear algorithm from zero-pretrained random continuous flow!
+found = run_homotopy_solver 3 128
+if eq found 0
+fail_rc ERR_NO_DISC
+end
+ostr s_disc
+odec found
+ostr s_steps
+odec 240
+ostr s_nl
+
+note 2. Gate discovered 3-multiply algorithm against naive 4-multiply Goldilocks F_{p^2} across 16 pairs
+w_acc = gate_fp2_16
+ostr s_omh
+ohex64 w_acc
+ostr s_nl
+
+note 3. NEG CTRL 2: 1-entry mutant in discovered discrete W must immediately break Goldilocks F_{p^2} gate!
+orig_w = get d_w 0
+if eq orig_w 1
+put d_w 0 0
+else
+put d_w 0 1
+end
+exec_discovered_fp2 1234567 89101112 31415926 53589793
+exec_naive_fp2 1234567 89101112 31415926 53589793
+if and eq get fp2_r 0 get fp2_r 2 eq get fp2_r 1 get fp2_r 3
+fail_rc ERR_MUTANT
+end
+put d_w 0 orig_w
+ostr s_nc2
+
+note 4. NEG CTRL 1: Rank-2 impossibility (Winograd lower bound >= 3) MUST fail to reach 0 residual
+r2_found = run_homotopy_solver 2 16
+if ne r2_found 0
+fail_rc ERR_RANK2_BAD
+end
+ostr s_nc1
+
+ostr s_ok
+oflush
+ret 0
+end
