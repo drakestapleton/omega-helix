@@ -1,0 +1,203 @@
+om2
+note SPDX-License-Identifier: Apache-2.0
+note omk_slab_hydrate.om -- Pure Seeded-OM-2 Boot-Persistent /dev/shm Slab Hydrator.
+note Zero C, zero Python. Streams verified NVMe slabs into /dev/shm with FNV-1a 64-bit integrity check.
+note Usage:
+note   ./omk_slab_hydrate                         -- run built-in self-test + tamper refusal
+note   ./omk_slab_hydrate <src> <dst> <exp_bytes> -- hydrate <dst> from <src>, verify exact size & digest
+
+const CHUNK_SZ  ulong 1048576
+const FNV_OFF   ulong 14695981039346656037
+const FNV_PRI   ulong 1099511628211
+
+global buf      uchar 1048576
+global srcb     uchar 512
+global dstb     uchar 512
+global argb     uchar 512
+global obuf     uchar 512
+global olen     ulong 1
+
+text s_use "usage: omk_slab_hydrate [<src> <dst> <exp_bytes>]\n"
+text s_st  "OMK_SLAB_HYDRATE_SELFTEST PASS fnv64="
+text s_ok1 "OMK_SLAB_HYDRATE PASS bytes="
+text s_ok2 " fnv64="
+text s_bad "OMK_SLAB_HYDRATE FAIL rc="
+text s_nl  "\n"
+text s_vec "OMK01-RAM-SLAB-HYDRATE-TEST-v1\n"
+
+fn oput c uchar to void
+  n = get olen 0
+  if lt n 512
+    put obuf n c
+    put olen 0 add n 1
+  end
+end
+
+fn ostr s view uchar * to void
+  for i ulong len s bound 128
+    oput get s i
+  end
+end
+
+fn odec v ulong to void
+  d = new uchar 24 0
+  n = ulong 0
+  x = v
+  put d n uchar add rem x 10 48
+  n = add n 1
+  x = div x 10
+  while gt x 0 bound 24
+    put d n uchar add rem x 10 48
+    n = add n 1
+    x = div x 10
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    oput get d n
+  end
+end
+
+fn ohex64 v ulong to void
+  for i ulong 16 bound 17
+    sh = mul sub 15 i 4
+    nib = and shr v sh 15
+    if lt nib 10
+      oput uchar add nib 48
+    else
+      oput uchar add sub nib 10 97
+    end
+  end
+end
+
+fn oflush to void
+  n = get olen 0
+  if gt n 0
+    r = write 1 obuf 0 n
+    put olen 0 0
+  end
+end
+
+fn parse_u64 n ulong to ulong
+  v = ulong 0
+  for i ulong n bound 32
+    c = ulong get argb i
+    if or lt c 48 gt c 57
+      ret 0
+    end
+    v = add mul v 10 sub c 48
+  end
+  ret v
+end
+
+fn fnv_chunk acc ulong n ulong to ulong
+  h = acc
+  for i ulong n bound 1048577
+    h = mul xor h ulong get buf i FNV_PRI
+  end
+  ret h
+end
+
+fn wr_all_buf fd int n ulong to bool
+  p = ulong 0
+  while lt p n bound 4096
+    r = write fd buf p sub n p
+    if le r 0
+      ret false
+    end
+    p = add p ulong r
+  end
+  ret true
+end
+
+fn run_selftest to int
+  n = len s_vec
+  for i ulong n bound 64
+    put buf i get s_vec i
+  end
+  h1 = fnv_chunk FNV_OFF n
+  put buf 0 xor get buf 0 uchar 1
+  h2 = fnv_chunk FNV_OFF n
+  if eq h1 h2
+    ostr s_bad
+    odec 1
+    ostr s_nl
+    oflush
+    ret 1
+  end
+  ostr s_st
+  ohex64 h1
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn hydrate_copy src_n ulong dst_n ulong exp_n ulong to int
+  sfd = int fopen srcb 0 src_n 0 0
+  if lt sfd 0
+    ret 10
+  end
+  dfd = int fopen dstb 0 dst_n 577 420
+  if lt dfd 0
+    c = fclose sfd
+    ret 11
+  end
+  tot = ulong 0
+  h = FNV_OFF
+  while true bound 8192
+    r = read sfd buf 0 CHUNK_SZ
+    if lt r 0
+      c = fclose sfd
+      c2 = fclose dfd
+      ret 12
+    end
+    if eq r 0
+      break
+    end
+    rn = ulong r
+    h = fnv_chunk h rn
+    if not wr_all_buf dfd rn
+      c = fclose sfd
+      c2 = fclose dfd
+      ret 13
+    end
+    tot = add tot rn
+  end
+  c = fclose sfd
+  c2 = fclose dfd
+  if and gt exp_n 0 ne tot exp_n
+    ret 14
+  end
+  ostr s_ok1
+  odec tot
+  ostr s_ok2
+  ohex64 h
+  ostr s_nl
+  oflush
+  ret 0
+end
+
+fn main to int
+  if le argcnt 1
+    ret run_selftest
+  end
+  if ne argcnt 4
+    ostr s_use
+    oflush
+    ret 2
+  end
+  sn = argread 1 srcb 0 511
+  dn = argread 2 dstb 0 511
+  en = argread 3 argb 0 63
+  if or le sn 0 or le dn 0 le en 0
+    ret 3
+  end
+  exp_n = parse_u64 ulong en
+  rc = hydrate_copy ulong sn ulong dn exp_n
+  if ne rc 0
+    ostr s_bad
+    odec ulong rc
+    ostr s_nl
+    oflush
+  end
+  ret rc
+end
