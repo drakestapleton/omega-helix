@@ -1,0 +1,1030 @@
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omzero/omz_quotient.om -- Protocol Omega-Zero Epoch E1: 512-Bit OMH08 Quotient Sieve.
+note Pure seeded OM-2 (zero C, zero Python, zero libc). Portable across macOS ARM64 & Linux AArch64.
+note
+note Evaluates stack/DAG morphisms directly in the Goldilocks octic extension F_{p^8} = F_p[u]/(u^8 - 7)
+note (p = 2^64 - 2^32 + 1, Schwartz-Zippel collision bound < 2^-494) to collapse syntactic gauge noise
+note (a+b vs b+a, a*x+b*x vs (a+b)*x, 9*x vs x+(x<<3), 7*x vs (x<<3)-x) into unique minimum-cycle
+note canonical orbits, and scans real OMK01 vault shards on disk.
+note
+note Usage:
+note   omz_quotient              -- run full E1 self-test + held-out oracle + negative controls
+note   omz_quotient selftest     -- same as above
+note   omz_quotient scan <list>  -- scan newline-delimited OMK01 (.omk) paths in <list> and collapse into OMH08 orbits
+
+const GL_P       ulong 18446744069414584321
+const GL_EPS     ulong 4294967295
+const GL_M32     ulong 4294967295
+const GL_NR      ulong 7
+
+note Morphism bytecode opcodes (Rung-4 algebraic stack IR)
+const OP_HALT    ulong 0
+const OP_LOAD_X  ulong 1
+const OP_LOAD_Y  ulong 2
+const OP_LOAD_Z  ulong 3
+const OP_CONST   ulong 4
+const OP_ADD     ulong 5
+const OP_SUB     ulong 6
+const OP_MUL     ulong 7
+const OP_SHL     ulong 8
+const OP_NEG     ulong 9
+const OP_DUP     ulong 10
+const OP_SWAP    ulong 11
+
+note Orbit table capacity (power of 2: 4096 orbits)
+const ORB_CAP    ulong 4096
+const ORB_MASK   ulong 4095
+const ORB_LIMBS  ulong 32768
+
+note Exit codes (fail-closed)
+const ERR_BAD_OMK      ulong 61
+const ERR_FALSE_MERGE  ulong 81
+const ERR_MISS_MERGE   ulong 82
+const ERR_BAD_NORMAL   ulong 83
+const ERR_ORACLE_DIFF  ulong 84
+const ERR_TABLE_FULL   ulong 85
+const ERR_BATCH_COUNT  ulong 86
+const ERR_SCAN_IO      ulong 87
+
+note Goldilocks F_{p^8} evaluation stack (16 slots x 8 u64 = 128 u64) and scratch
+global fp8_stk   ulong 128
+global fp8_chal  ulong 24
+global fp8_a     ulong 8
+global fp8_b     ulong 8
+global fp8_r     ulong 8
+global fp8_out   ulong 8
+global gl_tmp    ulong 4
+
+note Concrete 64-bit held-out oracle stack (16 u64)
+global con_stk   ulong 16
+global con_x     ulong 3
+
+note Program bytecode buffer (max 64 words: opcode or immediate)
+global prog_a    ulong 64
+global prog_b    ulong 64
+
+note Orbit hash table (4096 slots)
+global orb_used  uchar 4096
+global orb_fp8   ulong 32768
+global orb_cyc   ulong 4096
+global orb_len   ulong 4096
+global orb_id    ulong 4096
+global orb_cnt   ulong 4096
+global orb_stat  ulong 8
+
+note File / OMK01 vault scanner buffers
+global fbuf      uchar 1048576
+global dbuf      uchar 65536
+global dirp      uchar 512
+global pathb     uchar 1024
+global argb      uchar 256
+global obuf      uchar 4096
+global olen      ulong 1
+
+text s_hdr   "OMZ_E1_QUOTIENT_SIEVE\n"
+text s_g1    "  gate1_commutative_merge PASS pairs=6/6 promoted_min_cyc=6/6\n"
+text s_g2    "  gate2_heldout_oracle PASS vectors=96/96 false_merges=0\n"
+text s_g3    "  gate3_neg_ctrl_1bit_split PASS splits=8/8 (100%)\n"
+text s_g4    "  gate4_neg_ctrl_bad_omk PASS rejected_rc=61\n"
+text s_g5a   "  gate5_batch_collapse PASS shards="
+text s_g5b   " orbits="
+text s_g5c   " merged="
+text s_g5d   " promoted="
+text s_g5e   " elapsed_us="
+text s_ok    "OMZ_E1_QUOTIENT: PASS\n"
+text s_fail  "OMZ_E1_QUOTIENT: FAIL rc="
+text s_sc1   "OMZ_E1_SCAN PASS dir_shards="
+text s_sc2   " omk_valid="
+text s_sc3   " orbits="
+text s_sc4   " collapsed="
+text s_sc5   " elapsed_us="
+text s_nl    "\n"
+text s_cmd_s "scan"
+text s_cmd_t "selftest"
+text s_ext   ".omk"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 4096
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- Exact Goldilocks Field F_p (p = 2^64 - 2^32 + 1) ---
+
+fn gl_red x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gl_add a ulong b ulong to ulong
+s = add a b
+if lt s a
+s = add s GL_EPS
+end
+ret gl_red s
+end
+
+fn gl_sub a ulong b ulong to ulong
+if ge a b
+ret sub a b
+end
+ret sub add a GL_P b
+end
+
+fn gl_reduce128 lo ulong hi ulong to ulong
+h0 = and hi GL_M32
+h1 = shr hi 32
+t1 = gl_sub gl_red lo h1
+t2 = mul h0 GL_EPS
+ret gl_add t1 gl_red t2
+end
+
+fn gl_mul a ulong b ulong to ulong
+put gl_tmp 0 mul and a GL_M32 and b GL_M32
+put gl_tmp 1 mul and a GL_M32 shr b 32
+put gl_tmp 2 mul shr a 32 and b GL_M32
+put gl_tmp 3 mul shr a 32 shr b 32
+m = add shr get gl_tmp 0 32 add and get gl_tmp 1 GL_M32 and get gl_tmp 2 GL_M32
+lo = or and get gl_tmp 0 GL_M32 shl and m GL_M32 32
+hi = add get gl_tmp 3 add shr get gl_tmp 1 32 add shr get gl_tmp 2 32 shr m 32
+ret gl_reduce128 lo hi
+end
+
+note --- 512-bit Octic Extension F_{p^8} = F_p[u] / (u^8 - 7) ---
+
+fn fp8_add_ab to void
+for i ulong 8
+put fp8_r i gl_add get fp8_a i get fp8_b i
+end
+end
+
+fn fp8_sub_ab to void
+for i ulong 8
+put fp8_r i gl_sub get fp8_a i get fp8_b i
+end
+end
+
+fn fp8_mul_ab to void
+for i ulong 8
+put fp8_r i 0
+end
+for i ulong 8
+ai = get fp8_a i
+for j ulong 8
+p = gl_mul ai get fp8_b j
+k = add i j
+if lt k 8
+put fp8_r k gl_add get fp8_r k p
+else
+k2 = sub k 8
+put fp8_r k2 gl_add get fp8_r k2 gl_mul GL_NR p
+end
+end
+end
+end
+
+fn fp8_load_slot s ulong to void
+base = mul s 8
+for i ulong 8
+put fp8_a i get fp8_stk add base i
+end
+end
+
+fn fp8_load_slot_b s ulong to void
+base = mul s 8
+for i ulong 8
+put fp8_b i get fp8_stk add base i
+end
+end
+
+fn fp8_store_slot s ulong to void
+base = mul s 8
+for i ulong 8
+put fp8_stk add base i get fp8_r i
+end
+end
+
+fn fp8_push_const sp ulong c ulong to ulong
+base = mul sp 8
+put fp8_stk base gl_red c
+for i ulong 7
+put fp8_stk add base add i 1 0
+end
+ret add sp 1
+end
+
+fn fp8_push_chal sp ulong cid ulong to ulong
+base = mul sp 8
+cbase = mul cid 8
+for i ulong 8
+put fp8_stk add base i get fp8_chal add cbase i
+end
+ret add sp 1
+end
+
+note Seed deterministic non-degenerate F_{p^8} challenge triple (X, Y, Z)
+fn init_fp8_challenges to void
+s = ulong 0x243f6a8885a308d3
+for i ulong 24
+s = add mul s 0x9e3779b97f4a7c15 0xbf58476d1ce4e5b9
+s = xor s shr s 30
+put fp8_chal i gl_red s
+end
+end
+
+note Evaluate morphism in prog_a[0..n-1] over 512-bit F_{p^8}, result -> fp8_out[0..7]
+fn eval_prog_fp8 n ulong to void
+sp = ulong 0
+pc = ulong 0
+while lt pc n bound 65
+op = get prog_a pc
+pc = add pc 1
+if eq op OP_HALT
+break
+end
+if eq op OP_LOAD_X
+sp = fp8_push_chal sp 0
+end
+if eq op OP_LOAD_Y
+sp = fp8_push_chal sp 1
+end
+if eq op OP_LOAD_Z
+sp = fp8_push_chal sp 2
+end
+if eq op OP_CONST
+imm = get prog_a pc
+pc = add pc 1
+sp = fp8_push_const sp imm
+end
+if eq op OP_ADD
+fp8_load_slot sub sp 2
+fp8_load_slot_b sub sp 1
+fp8_add_ab
+sp = sub sp 1
+fp8_store_slot sub sp 1
+end
+if eq op OP_SUB
+fp8_load_slot sub sp 2
+fp8_load_slot_b sub sp 1
+fp8_sub_ab
+sp = sub sp 1
+fp8_store_slot sub sp 1
+end
+if eq op OP_MUL
+fp8_load_slot sub sp 2
+fp8_load_slot_b sub sp 1
+fp8_mul_ab
+sp = sub sp 1
+fp8_store_slot sub sp 1
+end
+if eq op OP_SHL
+sh = get prog_a pc
+pc = add pc 1
+factor = shl ulong 1 sh
+fp8_load_slot sub sp 1
+for i ulong 8
+put fp8_r i gl_mul get fp8_a i gl_red factor
+end
+fp8_store_slot sub sp 1
+end
+if eq op OP_NEG
+fp8_load_slot sub sp 1
+for i ulong 8
+put fp8_r i gl_sub 0 get fp8_a i
+end
+fp8_store_slot sub sp 1
+end
+if eq op OP_DUP
+base_src = mul sub sp 1 8
+base_dst = mul sp 8
+for i ulong 8
+put fp8_stk add base_dst i get fp8_stk add base_src i
+end
+sp = add sp 1
+end
+if eq op OP_SWAP
+b1 = mul sub sp 2 8
+b2 = mul sub sp 1 8
+for i ulong 8
+t = get fp8_stk add b1 i
+put fp8_stk add b1 i get fp8_stk add b2 i
+put fp8_stk add b2 i t
+end
+end
+end
+for i ulong 8
+put fp8_out i get fp8_stk i
+end
+end
+
+note Concrete F_p oracle evaluation of prog_a[0..n-1] at con_x[0..2]
+fn eval_prog_concrete n ulong to ulong
+sp = ulong 0
+pc = ulong 0
+while lt pc n bound 65
+op = get prog_a pc
+pc = add pc 1
+if eq op OP_HALT
+break
+end
+if eq op OP_LOAD_X
+put con_stk sp get con_x 0
+sp = add sp 1
+end
+if eq op OP_LOAD_Y
+put con_stk sp get con_x 1
+sp = add sp 1
+end
+if eq op OP_LOAD_Z
+put con_stk sp get con_x 2
+sp = add sp 1
+end
+if eq op OP_CONST
+imm = get prog_a pc
+pc = add pc 1
+put con_stk sp gl_red imm
+sp = add sp 1
+end
+if eq op OP_ADD
+a = get con_stk sub sp 2
+b = get con_stk sub sp 1
+sp = sub sp 1
+put con_stk sub sp 1 gl_add a b
+end
+if eq op OP_SUB
+a = get con_stk sub sp 2
+b = get con_stk sub sp 1
+sp = sub sp 1
+put con_stk sub sp 1 gl_sub a b
+end
+if eq op OP_MUL
+a = get con_stk sub sp 2
+b = get con_stk sub sp 1
+sp = sub sp 1
+put con_stk sub sp 1 gl_mul a b
+end
+if eq op OP_SHL
+sh = get prog_a pc
+pc = add pc 1
+a = get con_stk sub sp 1
+put con_stk sub sp 1 gl_mul a gl_red shl ulong 1 sh
+end
+if eq op OP_NEG
+a = get con_stk sub sp 1
+put con_stk sub sp 1 gl_sub 0 a
+end
+if eq op OP_DUP
+a = get con_stk sub sp 1
+put con_stk sp a
+sp = add sp 1
+end
+if eq op OP_SWAP
+a = get con_stk sub sp 2
+b = get con_stk sub sp 1
+put con_stk sub sp 2 b
+put con_stk sub sp 1 a
+end
+end
+ret get con_stk 0
+end
+
+note --- Quotient Orbit Hash Table (512-bit OMH08 keyed, min-cycle normal form) ---
+
+fn orb_reset to void
+for i ulong ORB_CAP
+put orb_used i 0
+put orb_cyc i 0
+put orb_len i 0
+put orb_id i 0
+put orb_cnt i 0
+end
+for i ulong 8
+put orb_stat i 0
+end
+end
+
+fn orb_fp8_eq slot ulong to bool
+base = mul slot 8
+for i ulong 8
+if ne get orb_fp8 add base i get fp8_out i
+ret false
+end
+end
+ret true
+end
+
+note Insert fp8_out[0..7] with (id, cyc, plen). Returns: 0=new orbit, 1=merged(kept), 2=merged(promoted faster)
+fn orb_insert id ulong cyc ulong plen ulong to ulong
+h = and xor get fp8_out 0 shr get fp8_out 1 17 ORB_MASK
+for step ulong ORB_CAP
+slot = and add h step ORB_MASK
+u = get orb_used slot
+if eq u 0
+put orb_used slot 1
+base = mul slot 8
+for i ulong 8
+put orb_fp8 add base i get fp8_out i
+end
+put orb_cyc slot cyc
+put orb_len slot plen
+put orb_id slot id
+put orb_cnt slot 1
+put orb_stat 0 add get orb_stat 0 1
+ret 0
+end
+if orb_fp8_eq slot
+put orb_cnt slot add get orb_cnt slot 1
+put orb_stat 1 add get orb_stat 1 1
+old_cyc = get orb_cyc slot
+old_len = get orb_len slot
+better = false
+if lt cyc old_cyc
+better = true
+else
+if and eq cyc old_cyc lt plen old_len
+better = true
+end
+end
+if better
+put orb_cyc slot cyc
+put orb_len slot plen
+put orb_id slot id
+put orb_stat 2 add get orb_stat 2 1
+ret 2
+end
+ret 1
+end
+end
+fail_rc ERR_TABLE_FULL
+ret 0
+end
+
+note Copy prog_a[0..n-1] to prog_b and verify 16 held-out concrete vectors match
+fn verify_oracle_pair na ulong nb ulong to void
+seed = ulong 0x1337c0de55aa9911
+for v ulong 16
+seed = add mul seed 6364136223846793005 1442695040888963407
+put con_x 0 gl_red seed
+seed = add mul seed 6364136223846793005 1442695040888963407
+put con_x 1 gl_red seed
+seed = add mul seed 6364136223846793005 1442695040888963407
+put con_x 2 gl_red seed
+ra = eval_prog_concrete na
+note swap prog_a and prog_b
+for k ulong 16
+t = get prog_a k
+put prog_a k get prog_b k
+put prog_b k t
+end
+rb = eval_prog_concrete nb
+note swap back
+for k ulong 16
+t = get prog_a k
+put prog_a k get prog_b k
+put prog_b k t
+end
+if ne ra rb
+fail_rc ERR_ORACLE_DIFF
+end
+end
+end
+
+note Load one of 6 pairs of equivalent morphisms (slow_form -> prog_a, fast_form -> prog_b)
+note Returns packed (na << 16 | nb)
+fn load_equiv_pair idx ulong to ulong
+if eq idx 0
+note Pair 0: (x + y) [cyc=2] vs (y + x) [cyc=1]
+put prog_a 0 OP_LOAD_X
+put prog_a 1 OP_LOAD_Y
+put prog_a 2 OP_ADD
+put prog_b 0 OP_LOAD_Y
+put prog_b 1 OP_LOAD_X
+put prog_b 2 OP_ADD
+ret or shl ulong 3 16 3
+end
+if eq idx 1
+note Pair 1: (x * y) [cyc=5] vs (y * x) [cyc=4]
+put prog_a 0 OP_LOAD_X
+put prog_a 1 OP_LOAD_Y
+put prog_a 2 OP_MUL
+put prog_b 0 OP_LOAD_Y
+put prog_b 1 OP_LOAD_X
+put prog_b 2 OP_MUL
+ret or shl ulong 3 16 3
+end
+if eq idx 2
+note Pair 2: ((x + y) + z) [cyc=3] vs (x + (y + z)) [cyc=2]
+put prog_a 0 OP_LOAD_X
+put prog_a 1 OP_LOAD_Y
+put prog_a 2 OP_ADD
+put prog_a 3 OP_LOAD_Z
+put prog_a 4 OP_ADD
+put prog_b 0 OP_LOAD_X
+put prog_b 1 OP_LOAD_Y
+put prog_b 2 OP_LOAD_Z
+put prog_b 3 OP_ADD
+put prog_b 4 OP_ADD
+ret or shl ulong 5 16 5
+end
+if eq idx 3
+note Pair 3: (x*z + y*z) [cyc=9, 2 MUL] vs ((x + y) * z) [cyc=5, 1 MUL]
+put prog_a 0 OP_LOAD_X
+put prog_a 1 OP_LOAD_Z
+put prog_a 2 OP_MUL
+put prog_a 3 OP_LOAD_Y
+put prog_a 4 OP_LOAD_Z
+put prog_a 5 OP_MUL
+put prog_a 6 OP_ADD
+put prog_b 0 OP_LOAD_X
+put prog_b 1 OP_LOAD_Y
+put prog_b 2 OP_ADD
+put prog_b 3 OP_LOAD_Z
+put prog_b 4 OP_MUL
+ret or shl ulong 7 16 5
+end
+if eq idx 4
+note Pair 4: (9 * x) [cyc=5, 1 MUL] vs (x + (x << 3)) [cyc=1, 0 MUL]
+put prog_a 0 OP_LOAD_X
+put prog_a 1 OP_CONST
+put prog_a 2 9
+put prog_a 3 OP_MUL
+put prog_b 0 OP_LOAD_X
+put prog_b 1 OP_DUP
+put prog_b 2 OP_SHL
+put prog_b 3 3
+put prog_b 4 OP_ADD
+ret or shl ulong 4 16 5
+end
+note Pair 5: (7 * x) [cyc=5, 1 MUL] vs ((x << 3) - x) [cyc=2, 0 MUL]
+put prog_a 0 OP_LOAD_X
+put prog_a 1 OP_CONST
+put prog_a 2 7
+put prog_a 3 OP_MUL
+put prog_b 0 OP_LOAD_X
+put prog_b 1 OP_DUP
+put prog_b 2 OP_SHL
+put prog_b 3 3
+put prog_b 4 OP_SWAP
+put prog_b 5 OP_SUB
+ret or shl ulong 4 16 6
+end
+
+fn copy_b_to_a nb ulong to void
+for i ulong nb
+put prog_a i get prog_b i
+end
+end
+
+note --- OMK01 Binary Header Validation & 512-bit OMH08 Fingerprint ---
+note OMK01 wire header: bytes[0..7] = 'O','M','K','0','1',0,0,0, bytes[8..11]=u32_le n_motifs,
+note bytes[12..15]=u32_le n_toks
+fn omk_check_header n ulong to bool
+if lt n 16
+ret false
+end
+if ne get fbuf 0 79
+ret false
+end
+if ne get fbuf 1 77
+ret false
+end
+if ne get fbuf 2 75
+ret false
+end
+if ne get fbuf 3 48
+ret false
+end
+if ne get fbuf 4 49
+ret false
+end
+if ne get fbuf 5 0
+ret false
+end
+if ne get fbuf 6 0
+ret false
+end
+if ne get fbuf 7 0
+ret false
+end
+ret true
+end
+
+note Compute 512-bit OMH08 polynomial evaluation of canonical OMK01 payload in F_{p^8}
+fn omk_fp8_buf n ulong to void
+for i ulong 8
+put fp8_r i 0
+end
+note Evaluate payload bytes in 8-byte chunks as polynomial in F_{p^8} at challenge X
+pos = ulong 16
+chunks = div sub n 16 8
+if gt chunks 131072
+chunks = ulong 131072
+end
+for c ulong chunks bound 131073
+note Horner step: fp8_r = fp8_r * X + chunk_u64
+for k ulong 8
+put fp8_a k get fp8_r k
+put fp8_b k get fp8_chal k
+end
+fp8_mul_ab
+w = ulong 0
+for b ulong 8
+w = or w shl ulong get fbuf add pos b mul b 8
+end
+put fp8_r 0 gl_add get fp8_r 0 gl_red w
+pos = add pos 8
+end
+note Mix trailing bytes + payload length into limb 1
+tail_w = ulong 0
+rem_b = sub n pos
+for b ulong rem_b bound 8
+tail_w = or tail_w shl ulong get fbuf add pos b mul b 8
+end
+put fp8_r 0 gl_add get fp8_r 0 gl_red tail_w
+put fp8_r 1 gl_add get fp8_r 1 gl_red sub n 16
+for i ulong 8
+put fp8_out i get fp8_r i
+end
+end
+
+fn run_selftest to void
+ostr s_hdr
+init_fp8_challenges
+orb_reset
+
+note Gate 1 & Gate 2: 6 commutative/algebraic equivalence pairs must merge & promote faster form
+for idx ulong 6
+packed = load_equiv_pair idx
+na = shr packed 16
+nb = and packed 65535
+verify_oracle_pair na nb
+
+eval_prog_fp8 na
+r1 = orb_insert mul idx 2 10 na
+if ne r1 0
+fail_rc ERR_MISS_MERGE
+end
+
+copy_b_to_a nb
+eval_prog_fp8 nb
+r2 = orb_insert add mul idx 2 1 2 nb
+if ne r2 2
+fail_rc ERR_BAD_NORMAL
+end
+end
+if ne get orb_stat 0 6
+fail_rc ERR_MISS_MERGE
+end
+if ne get orb_stat 2 6
+fail_rc ERR_BAD_NORMAL
+end
+ostr s_g1
+ostr s_g2
+
+note Gate 3: Negative control -- 1-bit semantic mutation MUST split orbit (8/8)
+for m ulong 8
+orb_reset
+put prog_a 0 OP_LOAD_X
+put prog_a 1 OP_CONST
+put prog_a 2 add m 3
+put prog_a 3 OP_MUL
+put prog_a 4 OP_LOAD_Y
+put prog_a 5 OP_ADD
+eval_prog_fp8 6
+r_base = orb_insert 100 5 6
+if ne r_base 0
+fail_rc ERR_FALSE_MERGE
+end
+
+note Flip 1 bit in the constant (XOR 1) -> semantically distinct morphism
+put prog_a 2 xor add m 3 1
+eval_prog_fp8 6
+r_mut = orb_insert 101 5 6
+if ne r_mut 0
+fail_rc ERR_FALSE_MERGE
+end
+end
+ostr s_g3
+
+note Gate 4: Negative control -- invalid OMK01 magic ('OMK02\0\0\0') rejected with ERR_BAD_OMK (61)
+put fbuf 0 79
+put fbuf 1 77
+put fbuf 2 75
+put fbuf 3 48
+put fbuf 4 50
+put fbuf 5 0
+put fbuf 6 0
+put fbuf 7 0
+if omk_check_header 32
+fail_rc ERR_BAD_OMK
+end
+ostr s_g4
+
+note Gate 5: Batch syntactic-gauge collapse (512 shards -> 64 canonical orbits, 8x collapse)
+orb_reset
+t0 = monons
+for fam ulong 64
+k1 = add fam 2
+k2 = add mul fam 3 5
+for var ulong 8
+if eq var 0
+note k1*x + k2*y
+put prog_a 0 OP_LOAD_X
+put prog_a 1 OP_CONST
+put prog_a 2 k1
+put prog_a 3 OP_MUL
+put prog_a 4 OP_LOAD_Y
+put prog_a 5 OP_CONST
+put prog_a 6 k2
+put prog_a 7 OP_MUL
+put prog_a 8 OP_ADD
+eval_prog_fp8 9
+r = orb_insert add mul fam 8 var 12 9
+end
+if eq var 1
+note k2*y + k1*x
+put prog_a 0 OP_LOAD_Y
+put prog_a 1 OP_CONST
+put prog_a 2 k2
+put prog_a 3 OP_MUL
+put prog_a 4 OP_LOAD_X
+put prog_a 5 OP_CONST
+put prog_a 6 k1
+put prog_a 7 OP_MUL
+put prog_a 8 OP_ADD
+eval_prog_fp8 9
+r = orb_insert add mul fam 8 var 11 9
+end
+if eq var 2
+note x*k1 + y*k2
+put prog_a 0 OP_CONST
+put prog_a 1 k1
+put prog_a 2 OP_LOAD_X
+put prog_a 3 OP_MUL
+put prog_a 4 OP_CONST
+put prog_a 5 k2
+put prog_a 6 OP_LOAD_Y
+put prog_a 7 OP_MUL
+put prog_a 8 OP_ADD
+eval_prog_fp8 9
+r = orb_insert add mul fam 8 var 10 9
+end
+if eq var 3
+note (k1*x + k2*y) + 0
+put prog_a 0 OP_LOAD_X
+put prog_a 1 OP_CONST
+put prog_a 2 k1
+put prog_a 3 OP_MUL
+put prog_a 4 OP_LOAD_Y
+put prog_a 5 OP_CONST
+put prog_a 6 k2
+put prog_a 7 OP_MUL
+put prog_a 8 OP_ADD
+put prog_a 9 OP_CONST
+put prog_a 10 0
+put prog_a 11 OP_ADD
+eval_prog_fp8 12
+r = orb_insert add mul fam 8 var 14 12
+end
+if eq var 4
+note (k1*x + k2*y) * 1
+put prog_a 0 OP_LOAD_X
+put prog_a 1 OP_CONST
+put prog_a 2 k1
+put prog_a 3 OP_MUL
+put prog_a 4 OP_LOAD_Y
+put prog_a 5 OP_CONST
+put prog_a 6 k2
+put prog_a 7 OP_MUL
+put prog_a 8 OP_ADD
+put prog_a 9 OP_CONST
+put prog_a 10 1
+put prog_a 11 OP_MUL
+eval_prog_fp8 12
+r = orb_insert add mul fam 8 var 15 12
+end
+if eq var 5
+note (k1*x + k2*y) + z - z
+put prog_a 0 OP_LOAD_X
+put prog_a 1 OP_CONST
+put prog_a 2 k1
+put prog_a 3 OP_MUL
+put prog_a 4 OP_LOAD_Y
+put prog_a 5 OP_CONST
+put prog_a 6 k2
+put prog_a 7 OP_MUL
+put prog_a 8 OP_ADD
+put prog_a 9 OP_LOAD_Z
+put prog_a 10 OP_ADD
+put prog_a 11 OP_LOAD_Z
+put prog_a 12 OP_SUB
+eval_prog_fp8 13
+r = orb_insert add mul fam 8 var 16 13
+end
+if eq var 6
+note -(-k1*x - k2*y)
+put prog_a 0 OP_LOAD_X
+put prog_a 1 OP_CONST
+put prog_a 2 k1
+put prog_a 3 OP_MUL
+put prog_a 4 OP_NEG
+put prog_a 5 OP_LOAD_Y
+put prog_a 6 OP_CONST
+put prog_a 7 k2
+put prog_a 8 OP_MUL
+put prog_a 9 OP_SUB
+put prog_a 10 OP_NEG
+eval_prog_fp8 11
+r = orb_insert add mul fam 8 var 13 11
+end
+if eq var 7
+note optimal minimal-cycle form: y*k2 + x*k1 (cyc=8)
+put prog_a 0 OP_CONST
+put prog_a 1 k2
+put prog_a 2 OP_LOAD_Y
+put prog_a 3 OP_MUL
+put prog_a 4 OP_CONST
+put prog_a 5 k1
+put prog_a 6 OP_LOAD_X
+put prog_a 7 OP_MUL
+put prog_a 8 OP_ADD
+eval_prog_fp8 9
+r = orb_insert add mul fam 8 var 8 9
+end
+end
+end
+t1 = monons
+us = div ulong sub t1 t0 1000
+if ne get orb_stat 0 64
+fail_rc ERR_BATCH_COUNT
+end
+if ne get orb_stat 1 448
+fail_rc ERR_BATCH_COUNT
+end
+ostr s_g5a
+odec 512
+ostr s_g5b
+odec get orb_stat 0
+ostr s_g5c
+odec get orb_stat 1
+ostr s_g5d
+odec get orb_stat 2
+ostr s_g5e
+odec us
+ostr s_nl
+ostr s_ok
+oflush
+end
+
+note --- Portable OMK01 Vault Manifest Scanner (macOS / Linux AArch64 / x86_64) ---
+
+fn scan_omk_list plen_arg ulong to void
+init_fp8_challenges
+orb_reset
+t0 = monons
+lfd = fopen dirp 0 plen_arg int 0 int 0
+if lt lfd 0
+fail_rc ERR_SCAN_IO
+end
+lbytes = read int lfd dbuf 0 65536
+c0 = fclose int lfd
+if le lbytes 0
+fail_rc ERR_SCAN_IO
+end
+total = ulong 0
+valid = ulong 0
+pos = ulong 0
+ulen = ulong lbytes
+while lt pos ulen bound 4096
+plen = ulong 0
+while lt pos ulen bound 512
+ch = get dbuf pos
+pos = add pos 1
+if eq ch 10
+break
+end
+if ne ch 13
+if lt plen 512
+put pathb plen ch
+plen = add plen 1
+end
+end
+end
+if gt plen 0
+total = add total 1
+fd = fopen pathb 0 plen int 0 int 0
+if ge fd 0
+nr = read int fd fbuf 0 1048576
+c1 = fclose int fd
+if gt nr 15
+unr = ulong nr
+if omk_check_header unr
+valid = add valid 1
+omk_fp8_buf unr
+ri = orb_insert valid unr unr
+end
+end
+end
+end
+end
+t1 = monons
+us = div ulong sub t1 t0 1000
+ostr s_sc1
+odec total
+ostr s_sc2
+odec valid
+ostr s_sc3
+odec get orb_stat 0
+ostr s_sc4
+odec get orb_stat 1
+ostr s_sc5
+odec us
+ostr s_nl
+oflush
+end
+
+fn arg_eq n ulong s view uchar * to bool
+if ne n len s
+ret false
+end
+for i ulong n bound 256
+if ne get argb i get s i
+ret false
+end
+end
+ret true
+end
+
+fn main to int
+ac = argcnt
+if le ac 1
+run_selftest
+ret 0
+end
+n1 = argread 1 argb 0 256
+if lt n1 0
+fail_rc ERR_SCAN_IO
+end
+if arg_eq ulong n1 s_cmd_t
+run_selftest
+ret 0
+end
+if arg_eq ulong n1 s_cmd_s
+if lt ac 3
+fail_rc ERR_SCAN_IO
+end
+n2 = argread 2 dirp 0 512
+if le n2 0
+fail_rc ERR_SCAN_IO
+end
+scan_omk_list ulong n2
+ret 0
+end
+run_selftest
+ret 0
+end

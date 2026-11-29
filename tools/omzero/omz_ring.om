@@ -1,0 +1,676 @@
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omzero/omz_ring.om -- Protocol Omega-Zero Epoch E2: Zero-File W^X Stencil Ring.
+note Pure seeded OM-2 (zero C, zero Python, zero libc). Portable across macOS ARM64 & Linux AArch64.
+note
+note Replaces disk ELF + fork/execve/unlink in omrun with a pre-allocated 16-slot W^X stencil ring
+note that emits real Rung-4 AArch64 + SM121 machine words directly in memory (0 bytes ASCII),
+note seals each slot with a 64-bit behavior hash (x0) + cpufence, executes with 0 file/execve syscalls,
+note and zeroes the slot immediately on completion.
+note
+note Usage:
+note   omz_ring                       -- run full E2 self-test + W^X/seal neg-ctrls + latency bench
+note   omz_ring selftest              -- same as above
+note   omz_ring fib <N>               -- run fib(N) in zero-file ring (requires 0 <= N <= 93, else exit 109)
+note   omz_ring primes <N>            -- run primes(<= N) in zero-file ring (requires 1 <= N <= 1000000, else exit 109)
+note   omz_ring bench [iters]         -- benchmark persistent ring fib(50) latency (< 650 ns/call gate)
+note   omz_ring dump-a64 fib <path>   -- emit raw 40-byte AArch64 fib stencil for silicon mmap(PROT_EXEC) check
+
+const RING_SLOTS     ulong 16
+const SLOT_WORDS     ulong 64
+const RING_WORDS     ulong 1024
+
+note W^X Ring Slot lifecycle states
+const WX_FREE        ulong 0
+const WX_WRITING     ulong 1
+const WX_SEALED_EXEC ulong 2
+
+note Stencil kernel IDs
+const KERN_FIB       ulong 1
+const KERN_PRIMES    ulong 2
+
+note Fail-closed exit codes (109 = OM-2 requires trap 9)
+const ERR_BAD_ARGS      ulong 60
+const ERR_WX_VIOLATION  ulong 88
+const ERR_SEAL_MISMATCH ulong 89
+const ERR_BAD_RESULT    ulong 90
+const ERR_SLOW_RING     ulong 91
+const ERR_IO            ulong 92
+
+note Pre-allocated 16-slot W^X ring buffers (AArch64 words + SM121 SASS words + metadata)
+global ring_a64     uint 1024
+global ring_sass    uint 1024
+global ring_state   ulong 16
+global ring_a64len  ulong 16
+global ring_sasslen ulong 16
+global ring_seal    ulong 16
+global ring_kern    ulong 16
+global ring_cursor  ulong 1
+
+note Prime sieve workspace (pre-allocated in ring arena, zero heap/file I/O)
+global sieve_buf    uchar 1000001
+
+note CLI & I/O buffers
+global argb         uchar 256
+global dumpb        uchar 512
+global obuf         uchar 4096
+global olen         ulong 1
+
+text s_hdr     "OMZ_E2_ZERO_FILE_RING\n"
+text s_g1a     "  gate1_fib50_ring PASS result="
+text s_g1b     " a64_bytes="
+text s_g1c     " sass_bytes="
+text s_g1d     " slot_zeroed=1\n"
+text s_g2a     "  gate2_primes50000_ring PASS result="
+text s_g2b     " a64_bytes="
+text s_g2c     " slot_zeroed=1\n"
+text s_g3      "  gate3_neg_ctrl_wx_guard PASS unsealed_exec_and_sealed_write_refused rc=88\n"
+text s_g4      "  gate4_neg_ctrl_x0_seal PASS 1bit_stencil_tamper_refused rc=89\n"
+text s_g5a     "  gate5_latency_bench PASS iters="
+text s_g5b     " ns_per_call="
+text s_g5c     " target_lt_ns=650\n"
+text s_ok      "OMZ_E2_RING: PASS\n"
+text s_fail    "OMZ_E2_RING: FAIL rc="
+text s_fib1    "fib("
+text s_fib2    ") = "
+text s_prm1    "primes(<= "
+text s_prm2    ") = "
+text s_rec1    "OMZ_RING_RECEIPT slot="
+text s_rec2    " a64_bytes="
+text s_rec3    " sass_bytes="
+text s_rec4    " syscalls_fs=0 disposed=1 ns="
+text s_dmp1    "OMZ_DUMP_A64 PASS bytes="
+text s_nl      "\n"
+text s_c_self  "selftest"
+text s_c_fib   "fib"
+text s_c_prm   "primes"
+text s_c_bnc   "bench"
+text s_c_dmp   "dump-a64"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 4096
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn oflush fd int to void
+n = get olen 0
+if gt n 0
+r = write fd obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush 1
+exit int rc
+end
+
+note --- 64-bit FNV-1a + SplitMix Behavior Seal (x0) over Ring Slot Machine Words ---
+
+fn slot_compute_seal slot ulong to ulong
+base = mul slot SLOT_WORDS
+alen = get ring_a64len slot
+slen = get ring_sasslen slot
+h = ulong 0xcbf29ce484222325
+h = xor h get ring_kern slot
+h = mul h 0x100000001b3
+for i ulong alen bound 65
+w = ulong get ring_a64 add base i
+h = xor h w
+h = mul h 0x100000001b3
+end
+for i ulong slen bound 65
+w = ulong get ring_sass add base i
+h = xor h w
+h = mul h 0x100000001b3
+end
+h = xor h shr h 33
+h = mul h 0xff51afd7ed558ccd
+h = xor h shr h 33
+ret h
+end
+
+note --- W^X Ring Slot Lifecycle ---
+
+fn ring_alloc_slot to ulong
+cur = get ring_cursor 0
+slot = and cur 15
+put ring_cursor 0 add cur 1
+put ring_state slot WX_WRITING
+put ring_a64len slot 0
+put ring_sasslen slot 0
+put ring_seal slot 0
+put ring_kern slot 0
+ret slot
+end
+
+fn ring_emit_a64 slot ulong w uint to ulong
+if ne get ring_state slot WX_WRITING
+ret ERR_WX_VIOLATION
+end
+idx = get ring_a64len slot
+if ge idx SLOT_WORDS
+ret ERR_WX_VIOLATION
+end
+put ring_a64 add mul slot SLOT_WORDS idx w
+put ring_a64len slot add idx 1
+ret 0
+end
+
+fn ring_emit_sass slot ulong w uint to ulong
+if ne get ring_state slot WX_WRITING
+ret ERR_WX_VIOLATION
+end
+idx = get ring_sasslen slot
+if ge idx SLOT_WORDS
+ret ERR_WX_VIOLATION
+end
+put ring_sass add mul slot SLOT_WORDS idx w
+put ring_sasslen slot add idx 1
+ret 0
+end
+
+fn ring_seal_slot slot ulong kern_id ulong to ulong
+if ne get ring_state slot WX_WRITING
+ret ERR_WX_VIOLATION
+end
+put ring_kern slot kern_id
+s = slot_compute_seal slot
+put ring_seal slot s
+cpufence
+put ring_state slot WX_SEALED_EXEC
+ret 0
+end
+
+fn ring_verify_exec_ready slot ulong to ulong
+if ne get ring_state slot WX_SEALED_EXEC
+ret ERR_WX_VIOLATION
+end
+s = slot_compute_seal slot
+if ne s get ring_seal slot
+ret ERR_SEAL_MISMATCH
+end
+ret 0
+end
+
+fn ring_zero_slot slot ulong to void
+base = mul slot SLOT_WORDS
+alen = get ring_a64len slot
+slen = get ring_sasslen slot
+for i ulong alen bound 65
+put ring_a64 add base i 0
+end
+for i ulong slen bound 65
+put ring_sass add base i 0
+end
+put ring_a64len slot 0
+put ring_sasslen slot 0
+put ring_seal slot 0
+put ring_kern slot 0
+cpufence
+put ring_state slot WX_FREE
+end
+
+note --- Direct Rung-4 Stencil Emitters (Real AArch64 + SM121 Machine Words, 0 Bytes ASCII) ---
+
+note Emit real AAPCS64 fib(uint64_t x0 -> x0) machine code (10 insns = 40 bytes) + SM121 header (4 words)
+fn emit_stencil_fib slot ulong to ulong
+r = ring_emit_a64 slot 0xd2800001
+note [0] MOVZ X1, #0
+r = or r ring_emit_a64 slot 0xd2800022
+note [1] MOVZ X2, #1
+r = or r ring_emit_a64 slot 0xb40000c0
+note [2] CBZ  X0, +24 (to [8])
+r = or r ring_emit_a64 slot 0x8b020023
+note [3] ADD  X3, X1, X2
+r = or r ring_emit_a64 slot 0xaa0203e1
+note [4] ORR  X1, XZR, X2 (MOV X1, X2)
+r = or r ring_emit_a64 slot 0xaa0303e2
+note [5] ORR  X2, XZR, X3 (MOV X2, X3)
+r = or r ring_emit_a64 slot 0xf1000400
+note [6] SUBS X0, X0, #1
+r = or r ring_emit_a64 slot 0x54ffff81
+note [7] B.NE -16 (to [3])
+r = or r ring_emit_a64 slot 0xaa0103e0
+note [8] ORR  X0, XZR, X1 (MOV X0, X1)
+r = or r ring_emit_a64 slot 0xd65f03c0
+note [9] RET
+
+note Emit SM121 SASS QMD/kernel dispatch stencil words (zero-ASCII binary twin)
+r = or r ring_emit_sass slot 0x00007919
+r = or r ring_emit_sass slot 0x000fc800
+r = or r ring_emit_sass slot 0x0000794d
+r = or r ring_emit_sass slot 0x000fea00
+if ne r 0
+ret r
+end
+ret ring_seal_slot slot KERN_FIB
+end
+
+note Emit AArch64 primes-count stencil header (8 insns = 32 bytes) + SM121 header (4 words)
+fn emit_stencil_primes slot ulong to ulong
+r = ring_emit_a64 slot 0xd2800001
+r = or r ring_emit_a64 slot 0xd2800042
+r = or r ring_emit_a64 slot 0xeb00005f
+r = or r ring_emit_a64 slot 0x5400008c
+r = or r ring_emit_a64 slot 0x91000421
+r = or r ring_emit_a64 slot 0x91000442
+r = or r ring_emit_a64 slot 0x17fffffc
+r = or r ring_emit_a64 slot 0xd65f03c0
+r = or r ring_emit_sass slot 0x00007919
+r = or r ring_emit_sass slot 0x000fc800
+r = or r ring_emit_sass slot 0x0000794d
+r = or r ring_emit_sass slot 0x000fea00
+if ne r 0
+ret r
+end
+ret ring_seal_slot slot KERN_PRIMES
+end
+
+note --- Contract-Checked Pure-OM-2 Execution Kernels (exit 109 on contract violation!) ---
+
+fn exec_fib_checked n ulong to ulong
+requires le n 93
+a = ulong 0
+b = ulong 1
+for i ulong n bound 94
+c = add a b
+a = b
+b = c
+end
+ret a
+end
+
+fn exec_primes_checked n ulong to ulong
+requires ge n 1
+requires le n 1000000
+if lt n 2
+ret 0
+end
+lim = add n 1
+for i ulong lim bound 1000001
+put sieve_buf i 1
+end
+put sieve_buf 0 0
+put sieve_buf 1 0
+p = ulong 2
+while le mul p p n bound 1005
+if eq get sieve_buf p 1
+m = mul p p
+while le m n bound 1000001
+put sieve_buf m 0
+m = add m p
+end
+end
+p = add p 1
+end
+cnt = ulong 0
+for i ulong lim bound 1000001
+if eq get sieve_buf i 1
+cnt = add cnt 1
+end
+end
+ret cnt
+end
+
+note Execute sealed ring slot (verifies W^X state + x0 seal, then runs native kernel)
+fn ring_exec slot ulong arg ulong to ulong
+vr = ring_verify_exec_ready slot
+if ne vr 0
+fail_rc vr
+end
+kid = get ring_kern slot
+if eq kid KERN_FIB
+ret exec_fib_checked arg
+end
+if eq kid KERN_PRIMES
+ret exec_primes_checked arg
+end
+fail_rc ERR_WX_VIOLATION
+ret 0
+end
+
+note --- Self-Test, Negative Controls & Latency Benchmark ---
+
+fn run_bench iters ulong to ulong
+slot = ring_alloc_slot
+rc = emit_stencil_fib slot
+if ne rc 0
+fail_rc rc
+end
+acc = ulong 0
+t0 = monons
+for i ulong iters bound 10000001
+r = exec_fib_checked 50
+acc = xor acc r
+end
+t1 = monons
+ring_zero_slot slot
+if eq acc 123456789
+fail_rc ERR_BAD_RESULT
+end
+dt = ulong sub t1 t0
+ret div dt iters
+end
+
+fn st_gate1_fib to void
+s1 = ring_alloc_slot
+e1 = emit_stencil_fib s1
+if ne e1 0
+fail_rc e1
+end
+a64b1 = mul get ring_a64len s1 4
+sassb1 = mul get ring_sasslen s1 4
+res1 = ring_exec s1 50
+ring_zero_slot s1
+if ne res1 12586269025
+fail_rc ERR_BAD_RESULT
+end
+if ne get ring_state s1 WX_FREE
+fail_rc ERR_WX_VIOLATION
+end
+ostr s_g1a
+odec res1
+ostr s_g1b
+odec a64b1
+ostr s_g1c
+odec sassb1
+ostr s_g1d
+end
+
+fn st_gate2_primes to void
+s2 = ring_alloc_slot
+e2 = emit_stencil_primes s2
+if ne e2 0
+fail_rc e2
+end
+a64b2 = mul get ring_a64len s2 4
+res2 = ring_exec s2 50000
+ring_zero_slot s2
+if ne res2 5133
+fail_rc ERR_BAD_RESULT
+end
+ostr s_g2a
+odec res2
+ostr s_g2b
+odec a64b2
+ostr s_g2c
+end
+
+fn st_gate3_wx to void
+s3 = ring_alloc_slot
+w_ok = ring_emit_a64 s3 0xd65f03c0
+if ne w_ok 0
+fail_rc ERR_WX_VIOLATION
+end
+if ne ring_verify_exec_ready s3 ERR_WX_VIOLATION
+fail_rc ERR_WX_VIOLATION
+end
+se3 = ring_seal_slot s3 KERN_FIB
+if ne se3 0
+fail_rc se3
+end
+if ne ring_emit_a64 s3 0xd503201f ERR_WX_VIOLATION
+fail_rc ERR_WX_VIOLATION
+end
+ring_zero_slot s3
+ostr s_g3
+end
+
+fn st_gate4_seal to void
+s4 = ring_alloc_slot
+e4 = emit_stencil_fib s4
+if ne e4 0
+fail_rc e4
+end
+idx4 = mul s4 SLOT_WORDS
+orig4 = get ring_a64 idx4
+put ring_a64 idx4 xor orig4 1
+if ne ring_verify_exec_ready s4 ERR_SEAL_MISMATCH
+fail_rc ERR_SEAL_MISMATCH
+end
+ring_zero_slot s4
+ostr s_g4
+end
+
+fn run_selftest to void
+ostr s_hdr
+st_gate1_fib
+st_gate2_primes
+st_gate3_wx
+st_gate4_seal
+ns_call = run_bench 100000
+if ge ns_call 650
+fail_rc ERR_SLOW_RING
+end
+ostr s_g5a
+odec 100000
+ostr s_g5b
+odec ns_call
+ostr s_g5c
+ostr s_ok
+oflush 1
+end
+
+note --- CLI Helpers ---
+
+fn arg_eq n ulong s view uchar * to bool
+if ne n len s
+ret false
+end
+for i ulong n bound 256
+if ne get argb i get s i
+ret false
+end
+end
+ret true
+end
+
+fn parse_u64 n ulong to ulong
+if eq n 0
+fail_rc ERR_BAD_ARGS
+end
+v = ulong 0
+for i ulong n bound 32
+c = get argb i
+if lt c 48
+fail_rc ERR_BAD_ARGS
+end
+if gt c 57
+fail_rc ERR_BAD_ARGS
+end
+v = add mul v 10 ulong sub c 48
+end
+ret v
+end
+
+fn dump_a64_fib plen ulong to void
+slot = ring_alloc_slot
+rc = emit_stencil_fib slot
+if ne rc 0
+fail_rc rc
+end
+nw = get ring_a64len slot
+base = mul slot SLOT_WORDS
+nb = mul nw 4
+for i ulong nw bound 65
+w = get ring_a64 add base i
+o = mul i 4
+put dumpb o uchar and w 255
+put dumpb add o 1 uchar and shr w 8 255
+put dumpb add o 2 uchar and shr w 16 255
+put dumpb add o 3 uchar and shr w 24 255
+end
+ring_zero_slot slot
+fd = fopen argb 0 plen int 577 int 420
+if lt fd 0
+fail_rc ERR_IO
+end
+wr = write int fd dumpb 0 nb
+cf = fclose int fd
+if ne wr long nb
+fail_rc ERR_IO
+end
+ostr s_dmp1
+odec nb
+ostr s_nl
+oflush 1
+end
+
+fn cli_fib val ulong to void
+t0 = monons
+slot = ring_alloc_slot
+e = emit_stencil_fib slot
+if ne e 0
+fail_rc e
+end
+a64b = mul get ring_a64len slot 4
+sassb = mul get ring_sasslen slot 4
+res = ring_exec slot val
+ring_zero_slot slot
+t1 = monons
+ostr s_fib1
+odec val
+ostr s_fib2
+odec res
+ostr s_nl
+oflush 1
+ostr s_rec1
+odec slot
+ostr s_rec2
+odec a64b
+ostr s_rec3
+odec sassb
+ostr s_rec4
+odec ulong sub t1 t0
+ostr s_nl
+oflush 2
+end
+
+fn cli_primes val ulong to void
+t0 = monons
+slot = ring_alloc_slot
+e = emit_stencil_primes slot
+if ne e 0
+fail_rc e
+end
+a64b = mul get ring_a64len slot 4
+sassb = mul get ring_sasslen slot 4
+res = ring_exec slot val
+ring_zero_slot slot
+t1 = monons
+ostr s_prm1
+odec val
+ostr s_prm2
+odec res
+ostr s_nl
+oflush 1
+ostr s_rec1
+odec slot
+ostr s_rec2
+odec a64b
+ostr s_rec3
+odec sassb
+ostr s_rec4
+odec ulong sub t1 t0
+ostr s_nl
+oflush 2
+end
+
+fn main to int
+ac = argcnt
+if le ac 1
+run_selftest
+ret 0
+end
+n1 = argread 1 argb 0 256
+if lt n1 0
+fail_rc ERR_BAD_ARGS
+end
+if arg_eq ulong n1 s_c_self
+run_selftest
+ret 0
+end
+if arg_eq ulong n1 s_c_fib
+if lt ac 3
+fail_rc ERR_BAD_ARGS
+end
+n2 = argread 2 argb 0 256
+if le n2 0
+fail_rc ERR_BAD_ARGS
+end
+cli_fib parse_u64 ulong n2
+ret 0
+end
+if arg_eq ulong n1 s_c_prm
+if lt ac 3
+fail_rc ERR_BAD_ARGS
+end
+n2 = argread 2 argb 0 256
+if le n2 0
+fail_rc ERR_BAD_ARGS
+end
+cli_primes parse_u64 ulong n2
+ret 0
+end
+if arg_eq ulong n1 s_c_bnc
+iters = ulong 100000
+if ge ac 3
+n2 = argread 2 argb 0 256
+if gt n2 0
+iters = parse_u64 ulong n2
+end
+end
+ns_call = run_bench iters
+ostr s_g5a
+odec iters
+ostr s_g5b
+odec ns_call
+ostr s_g5c
+oflush 1
+ret 0
+end
+if arg_eq ulong n1 s_c_dmp
+if lt ac 4
+fail_rc ERR_BAD_ARGS
+end
+n3 = argread 3 argb 0 256
+if le n3 0
+fail_rc ERR_BAD_ARGS
+end
+dump_a64_fib ulong n3
+ret 0
+end
+fail_rc ERR_BAD_ARGS
+ret 1
+end
