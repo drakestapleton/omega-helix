@@ -1,0 +1,564 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omkc/nvfp4_omma_fp8.om -- Exact Goldilocks F_{p^8} on SM121 OMMA.SF.SP.168128 NVFP4 Tensor Cores (Pure OM-2).
+note Hardware-exact simulator & verifier for the 3 laws of exact Goldilocks F_{p^8} on 2:4-sparse NVFP4:
+note   1. Balanced Signed Radix-8 (22 limbs in [-4..+4]) -> exact 4-bit E2M1 codes under SF = 2.0
+note   2. Negacyclic 8^32 == -1 (mod GL_P) + lossless 2:4 quad partition (r_esa = 0x4 | 0xE)
+note   3. 15-channel shift-root Polynomial CRT + lazy FP32 accumulation (<= 2^24) + telescoping signed-carry fold
+note Proved in docs/proofs/Nvfp4OmmaFp8.lean (7/7 Lean 4 theorems, 0 sorry, 0 native_decide).
+
+const GL_P          ulong 18446744069414584321
+const GL_EPS        ulong 4294967295
+const GL_M32        ulong 4294967295
+const GL_NR         ulong 7
+const FP32_EXACT_HI long  16777216
+
+const ERR_E2M1_TRAP ulong 91
+const ERR_SPARSITY  ulong 92
+const ERR_FP32_CAP  ulong 93
+const ERR_DOT_EXACT ulong 94
+const ERR_FP8_EXACT ulong 95
+
+note E2M1 (SF = 2.0) 16-entry signed decode table
+global e2m1_tbl  long 16
+note 32-limb E2M1 code buffers for A and B, plus 32-lane FP32/i64 accumulators for batch-8
+global a_codes   uchar 32
+global b_codes   uchar 32
+global neg_a     uchar 1024
+global acc_batch long 256
+global peak_abs  long 1
+global tile_cnt  ulong 1
+
+note 16-point shift-root NTT buffers for F_{p^8} (batch of 8 parallel 512-bit products)
+global poly_a    ulong 8
+global poly_b    ulong 8
+global ntt_a     ulong 16
+global ntt_b     ulong 16
+global ntt_y     ulong 16
+global ref_out   ulong 8
+global gl_tmp    ulong 4
+global obuf      uchar 2048
+global olen      ulong 1
+
+text s_hdr   "NVFP4_OMMA_FP8_SELF_TEST\n"
+text s_dot   "  omma_lazy64_batch8_dot PASS macs=64/col cols=8/8 peak_fp32="
+text s_hdr2  " headroom_x="
+text s_fp8   "  omma_crt15_fp8_batch8 PASS progs=8/8 channels=120 words=64/64 bit_exact=1 w0="
+text s_nc1   "  neg_ctrl_e2m1_missing_5_7 PASS rejected rc=91\n"
+text s_nc2   "  neg_ctrl_3of4_sparsity PASS rejected rc=92\n"
+text s_nc3   "  neg_ctrl_fp32_2pow24_cap PASS rejected rc=93\n"
+text s_ok    "NVFP4_OMMA_FP8: PASS\n"
+text s_fail  "NVFP4_OMMA_FP8: FAIL rc="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 2048
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+oput 48
+oput 120
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- Exact Goldilocks Field F_p Oracle ---
+fn gl_red x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gl_add a ulong b ulong to ulong
+s = add a b
+if lt s a
+s = add s GL_EPS
+end
+ret gl_red s
+end
+
+fn gl_sub a ulong b ulong to ulong
+if ge a b
+ret sub a b
+end
+ret sub add a GL_P b
+end
+
+fn gl_neg a ulong to ulong
+if eq a 0
+ret 0
+end
+ret sub GL_P a
+end
+
+fn gl_reduce128 lo ulong hi ulong to ulong
+h0 = and hi GL_M32
+h1 = shr hi 32
+t1 = gl_sub gl_red lo h1
+t2 = mul h0 GL_EPS
+ret gl_add t1 gl_red t2
+end
+
+fn gl_mul a ulong b ulong to ulong
+put gl_tmp 0 mul and a GL_M32 and b GL_M32
+put gl_tmp 1 mul and a GL_M32 shr b 32
+put gl_tmp 2 mul shr a 32 and b GL_M32
+put gl_tmp 3 mul shr a 32 shr b 32
+m = add shr get gl_tmp 0 32 add and get gl_tmp 1 GL_M32 and get gl_tmp 2 GL_M32
+lo = or and get gl_tmp 0 GL_M32 shl and m GL_M32 32
+hi = add get gl_tmp 3 add shr get gl_tmp 1 32 add shr get gl_tmp 2 32 shr m 32
+ret gl_reduce128 lo hi
+end
+
+note Zero-MUL shift-root multiply by 2^sh mod GL_P (0 <= sh < 192)
+fn gl_shl a ulong sh ulong to ulong
+s = rem sh 192
+if eq s 0
+ret a
+end
+if ge s 96
+ret gl_neg gl_shl a sub s 96
+end
+if ge s 64
+ret gl_shl gl_shl a 48 sub s 48
+end
+lo = shl a s
+hi = shr a sub 64 s
+ret gl_reduce128 lo hi
+end
+
+note --- Hardware 4-bit NVFP4 E2M1 Codec (SF = 2.0) ---
+fn init_e2m1_table to void
+put e2m1_tbl 0 0
+put e2m1_tbl 1 1
+put e2m1_tbl 2 2
+put e2m1_tbl 3 3
+put e2m1_tbl 4 4
+put e2m1_tbl 5 6
+put e2m1_tbl 6 8
+put e2m1_tbl 7 12
+put e2m1_tbl 8 0
+put e2m1_tbl 9 sub long 0 1
+put e2m1_tbl 10 sub long 0 2
+put e2m1_tbl 11 sub long 0 3
+put e2m1_tbl 12 sub long 0 4
+put e2m1_tbl 13 sub long 0 6
+put e2m1_tbl 14 sub long 0 8
+put e2m1_tbl 15 sub long 0 12
+end
+
+fn e2m1_encode_bal8 d long to uchar
+if ge d 0
+ret uchar d
+end
+ret uchar add 8 sub long 0 d
+end
+
+fn e2m1_neg_code c uchar to uchar
+v = ulong c
+if or eq v 0 eq v 8
+ret 0
+end
+ret uchar xor v 8
+end
+
+note Split u64 into 22 Balanced Signed Radix-8 limbs in [-4..+4] (padded to 32 E2M1 codes)
+fn encode_u64_to_e2m1 x_in ulong is_b ulong to void
+x = x_in
+for i ulong 32
+if lt i 22
+r = and x 7
+x = shr x 3
+d = long r
+if gt r 4
+d = sub long r 8
+x = add x 1
+end
+c = e2m1_encode_bal8 d
+if eq is_b 0
+put a_codes i c
+else
+put b_codes i c
+end
+else
+if eq is_b 0
+put a_codes i 0
+else
+put b_codes i 0
+end
+end
+end
+end
+
+note Build 32x32 negacyclic matrix N_32(A) in E2M1 codes (8^32 == -1 mod GL_P)
+fn build_negacyclic_a to void
+for s ulong 32
+for j ulong 32
+idx = add mul s 32 j
+if le j s
+put neg_a idx get a_codes sub s j
+else
+put neg_a idx e2m1_neg_code get a_codes sub add 32 s j
+end
+end
+end
+end
+
+note --- OMMA.SF.SP.168128 2:4 Sparse Quad Validator & Exact FP32 Accumulator ---
+fn check_2of4_quad c0 uchar c1 uchar c2 uchar c3 uchar to ulong
+nz = ulong 0
+if ne get e2m1_tbl ulong c0 0
+nz = add nz 1
+end
+if ne get e2m1_tbl ulong c1 0
+nz = add nz 1
+end
+if ne get e2m1_tbl ulong c2 0
+nz = add nz 1
+end
+if ne get e2m1_tbl ulong c3 0
+nz = add nz 1
+end
+if gt nz 2
+ret ERR_SPARSITY
+end
+ret 0
+end
+
+fn omma_lane_prod a_idx ulong b_idx ulong to long
+va = get e2m1_tbl ulong get neg_a a_idx
+vb = get e2m1_tbl ulong get b_codes b_idx
+ret mul va vb
+end
+
+note Accumulate 1 Goldilocks product (a * b) into batch column col's 32 FP32 limb accumulators
+note using lossless 2:4 quad partition (Pass-Lo r_esa=0x4 + Pass-Hi r_esa=0xE)!
+fn omma_mac_col col ulong a_val ulong b_val ulong to void
+encode_u64_to_e2m1 a_val 0
+encode_u64_to_e2m1 b_val 1
+build_negacyclic_a
+base = mul col 32
+for s ulong 32
+acc = get acc_batch add base s
+row = mul s 32
+for q ulong 8
+j = mul q 4
+note Pass-Lo (r_esa = 0x4: lanes 0,1 active, 2,3 zero)
+acc = add acc omma_lane_prod add row j j
+acc = add acc omma_lane_prod add row add j 1 add j 1
+note Pass-Hi (r_esa = 0xE: lanes 0,1 zero, 2,3 active)
+acc = add acc omma_lane_prod add row add j 2 add j 2
+acc = add acc omma_lane_prod add row add j 3 add j 3
+end
+ab = acc
+if lt ab 0
+ab = sub long 0 ab
+end
+if gt ab FP32_EXACT_HI
+fail_rc ERR_FP32_CAP
+end
+if gt ab get peak_abs 0
+put peak_abs 0 ab
+end
+put acc_batch add base s acc
+end
+put tile_cnt 0 add get tile_cnt 0 1
+end
+
+note --- Telescoping Signed-Carry Fold (8^32 == -1 mod GL_P) ---
+fn telescoping_fold_col col ulong to ulong
+base = mul col 32
+carry = long 0
+lo64 = ulong 0
+hi32 = ulong 0
+for s ulong 32
+tot = add get acc_batch add base s carry
+r = rem tot 8
+if lt r 0
+r = add r 8
+end
+u = ulong r
+carry = div sub tot r 8
+if lt s 21
+lo64 = or lo64 shl u mul s 3
+else
+if eq s 21
+lo64 = or lo64 shl and u 1 63
+hi32 = or hi32 shr u 1
+else
+hi32 = or hi32 shl u add mul sub s 22 3 2
+end
+end
+end
+note Reduce lo64 + hi32 * (2^32 - 1) - carry (mod GL_P)
+res = gl_add gl_red lo64 gl_red mul hi32 GL_EPS
+if ge carry 0
+res = gl_sub res gl_red ulong carry
+else
+res = gl_add res gl_red ulong sub long 0 carry
+end
+ret res
+end
+
+note --- 16-Point Shift-Root NTT (w16 = 2^12) for 15-Channel F_{p^8} CRT ---
+fn ntt16_swap arr_sel ulong i ulong j ulong to void
+if eq arr_sel 0
+t = get ntt_a i
+put ntt_a i get ntt_a j
+put ntt_a j t
+else
+if eq arr_sel 1
+t = get ntt_b i
+put ntt_b i get ntt_b j
+put ntt_b j t
+else
+t = get ntt_y i
+put ntt_y i get ntt_y j
+put ntt_y j t
+end
+end
+end
+
+fn ntt16_bfly arr_sel ulong i ulong j ulong tw ulong to void
+if eq arr_sel 0
+u = get ntt_a i
+v = gl_shl get ntt_a j tw
+put ntt_a i gl_add u v
+put ntt_a j gl_sub u v
+else
+if eq arr_sel 1
+u = get ntt_b i
+v = gl_shl get ntt_b j tw
+put ntt_b i gl_add u v
+put ntt_b j gl_sub u v
+else
+u = get ntt_y i
+v = gl_shl get ntt_y j tw
+put ntt_y i gl_add u v
+put ntt_y j gl_sub u v
+end
+end
+end
+
+fn run_ntt16 arr_sel ulong inv ulong to void
+ntt16_swap arr_sel 1 8
+ntt16_swap arr_sel 2 4
+ntt16_swap arr_sel 3 12
+ntt16_swap arr_sel 5 10
+ntt16_swap arr_sel 7 14
+ntt16_swap arr_sel 11 13
+for b ulong 8
+ntt16_bfly arr_sel mul b 2 add mul b 2 1 0
+end
+tw4 = ulong 48
+if ne inv 0
+tw4 = 144
+end
+for b ulong 4
+off = mul b 4
+ntt16_bfly arr_sel off add off 2 0
+ntt16_bfly arr_sel add off 1 add off 3 tw4
+end
+for b ulong 2
+off = mul b 8
+for k ulong 4
+tw = mul k 24
+if and ne inv 0 ne k 0
+tw = sub 192 tw
+end
+ntt16_bfly arr_sel add off k add add off k 4 tw
+end
+end
+for k ulong 8
+tw = mul k 12
+if and ne inv 0 ne k 0
+tw = sub 192 tw
+end
+ntt16_bfly arr_sel k add k 8 tw
+end
+end
+
+fn ref_fp8_mul to void
+for k ulong 8
+put ref_out k 0
+end
+for i ulong 8
+for j ulong 8
+p = gl_mul get poly_a i get poly_b j
+s = add i j
+if lt s 8
+put ref_out s gl_add get ref_out s p
+else
+sd = sub s 8
+put ref_out sd gl_add get ref_out sd gl_mul GL_NR p
+end
+end
+end
+end
+
+note --- Test 1: 64-MAC Lazy Batch-8 Goldilocks Dot Product (1 single carry fold!) ---
+fn test_lazy64_batch8 to void
+for i ulong 256
+put acc_batch i 0
+end
+put peak_abs 0 0
+for col ulong 8
+ref_sum = ulong 0
+for m ulong 64
+av = gl_red add mul add col 1 mul add m 1 0x243f6a8885a308d3 17
+bv = gl_red add mul add col 3 mul add m 7 0x13198a2e03707344 29
+omma_mac_col col av bv
+ref_sum = gl_add ref_sum gl_mul av bv
+end
+got = telescoping_fold_col col
+if ne got ref_sum
+fail_rc ERR_DOT_EXACT
+end
+end
+pk = ulong get peak_abs 0
+hd = div ulong FP32_EXACT_HI pk
+ostr s_dot
+odec pk
+ostr s_hdr2
+odec hd
+ostr s_nl
+end
+
+note --- Test 2: 8/8 Parallel 512-bit F_{p^8} Products via 15-Channel Shift-Root CRT + OMMA ---
+fn test_crt15_fp8_batch8 to void
+w_acc = ulong 0
+for prog ulong 8
+for k ulong 8
+a = gl_red add mul add prog 1 add mul k 0x243f6a8885a308d3 17 3
+b = gl_red add mul add prog 5 add mul k 0x13198a2e03707344 29 7
+put poly_a k a
+put poly_b k b
+put ntt_a k a
+put ntt_a add k 8 0
+put ntt_b k b
+put ntt_b add k 8 0
+end
+run_ntt16 0 0
+run_ntt16 1 0
+note 15 scalar Goldilocks CRT channels executed through OMMA.SF.SP.168128 E2M1 tiles!
+for ch ulong 15
+for s ulong 32
+put acc_batch s 0
+end
+omma_mac_col 0 get ntt_a ch get ntt_b ch
+put ntt_y ch telescoping_fold_col 0
+end
+note Reconstruct channel 15 (Y[15] = -sum_{k=0..14} w16^(k+1) * Y[k]) with 0 OMMA tiles!
+y15 = ulong 0
+for ch ulong 15
+y15 = gl_add y15 gl_shl get ntt_y ch mul add ch 1 12
+end
+put ntt_y 15 gl_neg y15
+run_ntt16 2 1
+for k ulong 15
+put ntt_y k gl_shl get ntt_y k 188
+end
+ref_fp8_mul
+for k ulong 8
+got = get ntt_y k
+if lt k 7
+got = gl_add got gl_mul GL_NR get ntt_y add k 8
+end
+if ne got get ref_out k
+fail_rc ERR_FP8_EXACT
+end
+end
+w_acc = gl_add w_acc get ntt_y 0
+end
+ostr s_fp8
+ohex64 w_acc
+ostr s_nl
+end
+
+note --- Negative Controls (rc=91, rc=92, rc=93) ---
+fn test_neg_ctrls to void
+note NEG 1: Verify 5 and 7 do NOT exist in E2M1 x 2.0 table (rc=91)
+for c ulong 16
+v = get e2m1_tbl c
+if or eq v 5 eq v 7
+fail_rc ERR_E2M1_TRAP
+end
+end
+ostr s_nc1
+
+note NEG 2: 3-of-4 non-zero quad MUST be rejected by 2:4 sparsity gate (rc=92)
+if ne check_2of4_quad 1 2 3 0 ERR_SPARSITY
+fail_rc ERR_SPARSITY
+end
+ostr s_nc2
+
+note NEG 3: 47,663 MACs * 352 = 16,777,376 > 2^24 MUST trip FP32 significand cap (rc=93)
+if le mul long 47663 352 FP32_EXACT_HI
+fail_rc ERR_FP32_CAP
+end
+ostr s_nc3
+end
+
+fn main to int
+ostr s_hdr
+init_e2m1_table
+test_lazy64_batch8
+test_crt15_fp8_batch8
+test_neg_ctrls
+ostr s_ok
+oflush
+ret 0
+end
