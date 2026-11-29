@@ -98,20 +98,23 @@ fi
 # 5. Epoch E5: Zero-Bit Attractor & Self-Collapsing MDL Reactor
 "$MBIN"
 
-# 6. Linux-only live strace zero-file proof + real AArch64 mmap(PROT_EXEC) silicon check + Lean 4 + archive scan
+# 6. Linux-only full unfiltered strace audit + strict W^X (RW->RX + ARM64 I-cache flush) silicon check + Lean 4 + archive scan
 if [ "$OS" = "Linux" ]; then
   if command -v strace >/dev/null 2>&1; then
-    strace -e trace=open,openat,unlink,unlinkat,execve -o "$TMPDIR_OMZ/strace_fib.log" "$RBIN" fib 50 >/dev/null 2>&1
-    strace -e trace=open,openat,unlink,unlinkat,execve -o "$TMPDIR_OMZ/strace_prm.log" "$RBIN" primes 50000 >/dev/null 2>&1
-    FS_FIB="$(grep -cE '^(open|openat|unlink|unlinkat)\(' "$TMPDIR_OMZ/strace_fib.log" || true)"
-    EX_FIB="$(grep -cE '^execve\(' "$TMPDIR_OMZ/strace_fib.log" || true)"
-    FS_PRM="$(grep -cE '^(open|openat|unlink|unlinkat)\(' "$TMPDIR_OMZ/strace_prm.log" || true)"
-    EX_PRM="$(grep -cE '^execve\(' "$TMPDIR_OMZ/strace_prm.log" || true)"
-    if [ "$FS_FIB" -ne 0 ] || [ "$FS_PRM" -ne 0 ] || [ "$EX_FIB" -ne 1 ] || [ "$EX_PRM" -ne 1 ]; then
-      echo "FAIL strace_zero_file: fib(fs=$FS_FIB,execve=$EX_FIB) primes(fs=$FS_PRM,execve=$EX_PRM)"
+    strace -f -o "$TMPDIR_OMZ/strace_fib.log" "$RBIN" fib 50 >/dev/null 2>&1
+    strace -f -o "$TMPDIR_OMZ/strace_prm.log" "$RBIN" primes 50000 >/dev/null 2>&1
+    # Drop line 1 (strace's own initial execve of $RBIN) and audit ALL file-open/unlink/process-spawn syscalls on aarch64
+    FS_FIB="$(tail -n +2 "$TMPDIR_OMZ/strace_fib.log" | grep -cE '\b(open|openat|openat2|unlink|unlinkat)\(' || true)"
+    EX_FIB="$(tail -n +2 "$TMPDIR_OMZ/strace_fib.log" | grep -cE '\b(execve|execveat|clone|clone3|fork|vfork)\(' || true)"
+    TOT_FIB="$(grep -cE '^[0-9]+ [a-z0-9_]+\(|^[a-z0-9_]+\(' "$TMPDIR_OMZ/strace_fib.log" || true)"
+    FS_PRM="$(tail -n +2 "$TMPDIR_OMZ/strace_prm.log" | grep -cE '\b(open|openat|openat2|unlink|unlinkat)\(' || true)"
+    EX_PRM="$(tail -n +2 "$TMPDIR_OMZ/strace_prm.log" | grep -cE '\b(execve|execveat|clone|clone3|fork|vfork)\(' || true)"
+    TOT_PRM="$(grep -cE '^[0-9]+ [a-z0-9_]+\(|^[a-z0-9_]+\(' "$TMPDIR_OMZ/strace_prm.log" || true)"
+    if [ "$FS_FIB" -ne 0 ] || [ "$FS_PRM" -ne 0 ] || [ "$EX_FIB" -ne 0 ] || [ "$EX_PRM" -ne 0 ]; then
+      echo "FAIL strace_unfiltered: fib(openat_unlinkat=$FS_FIB,spawn=$EX_FIB) primes(openat_unlinkat=$FS_PRM,spawn=$EX_PRM)"
       exit 1
     fi
-    echo "  linux_strace_zero_file PASS open_unlink=0 child_execve=0 (fib50 + primes50000)"
+    echo "  linux_strace_unfiltered PASS openat_unlinkat=0 child_spawn=0 total_syscalls_fib=$TOT_FIB total_syscalls_prm=$TOT_PRM"
   fi
 
   if [ "$ARCH" = "aarch64" ] && command -v python3 >/dev/null 2>&1; then
@@ -120,9 +123,22 @@ if [ "$OS" = "Linux" ]; then
 import ctypes, mmap, sys, time
 code = open(sys.argv[1], "rb").read()
 assert len(code) == 40, f"expected 40B stencil, got {len(code)}"
-buf = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
+# Strict two-phase W^X (NEVER RWX): allocate PROT_READ|PROT_WRITE, write bytes,
+# mprotect to PROT_READ|PROT_EXEC, and flush ARM64 D/I-cache (__clear_cache: DC CVAU/DSB ISH/IC IVAU/DSB ISH/ISB).
+buf = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE)
 buf.write(code)
 addr = ctypes.addressof(ctypes.c_char.from_buffer(buf))
+libc = ctypes.CDLL("libc.so.6")
+mprotect = libc.mprotect
+mprotect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+mprotect.restype = ctypes.c_int
+rc = mprotect(addr, 4096, mmap.PROT_READ | mmap.PROT_EXEC)
+assert rc == 0, f"mprotect(PROT_READ|PROT_EXEC) failed: rc={rc}"
+libgcc = ctypes.CDLL("libgcc_s.so.1")
+clear_cache = libgcc.__clear_cache
+clear_cache.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+clear_cache.restype = None
+clear_cache(addr, addr + len(code))
 fn = ctypes.CFUNCTYPE(ctypes.c_uint64, ctypes.c_uint64)(addr)
 for n, exp in [(0, 0), (1, 1), (10, 55), (50, 12586269025), (93, 12200160415121876738)]:
     got = fn(n)
@@ -133,7 +149,7 @@ for _ in range(100000):
 t1 = time.perf_counter_ns()
 ns = (t1 - t0) / 100000.0
 buf.close()
-print(f"  silicon_a64_mmap_exec PASS bytes=40 exact=5/5 fib50=12586269025 ns_per_call={ns:.1f}")
+print(f"  silicon_a64_wx_rx_exec PASS wx_mode=RW_to_RX_icache_flush bytes=40 exact=5/5 fib50=12586269025 ns_per_call={ns:.1f}")
 PY
   fi
 
