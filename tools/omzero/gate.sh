@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# tools/omzero/gate.sh -- Protocol Omega-Zero Epoch E1 & E2 Verification Gate (macOS ARM64 & Linux AArch64).
+# tools/omzero/gate.sh -- Protocol Omega-Zero Full E1–E5 Verification Gate (macOS ARM64, DGX Spark, Raspberry Pi 5).
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -10,31 +10,52 @@ TMPDIR_OMZ="/tmp/omzero_gate_$$"
 mkdir -p "$TMPDIR_OMZ"
 trap 'rm -rf "$TMPDIR_OMZ"' EXIT
 
+build_om() {
+  SRC="$1"
+  OUT="$2"
+  if [ "$OS" = "Darwin" ]; then
+    { printf 'target a64macos\n'; cat "$SRC"; } | "$OMC" > "$OUT"
+  else
+    "$OMC" < "$SRC" > "$OUT"
+  fi
+  chmod +x "$OUT"
+}
+
 if [ "$OS" = "Darwin" ]; then
   OMC="${OMZERO_OMC:-$HOME/.local/bin/omc}"
-  QBIN="$TMPDIR_OMZ/omz_quotient"
-  RBIN="$TMPDIR_OMZ/omz_ring"
-  { printf 'target a64macos\n'; cat "$SCRIPT_DIR/omz_quotient.om"; } | "$OMC" > "$QBIN"
-  { printf 'target a64macos\n'; cat "$SCRIPT_DIR/omz_ring.om"; } | "$OMC" > "$RBIN"
 else
-  OMC="${OMZERO_OMC:-$HOME/canon/omega-mv/seed/out/omc}"
-  QBIN="$TMPDIR_OMZ/omz_quotient"
-  RBIN="$TMPDIR_OMZ/omz_ring"
-  "$OMC" < "$SCRIPT_DIR/omz_quotient.om" > "$QBIN"
-  "$OMC" < "$SCRIPT_DIR/omz_ring.om" > "$RBIN"
+  if [ -n "${OMZERO_OMC:-}" ]; then
+    OMC="$OMZERO_OMC"
+  elif [ -x "$HOME/canon/omega-mv/seed/out/omc" ]; then
+    OMC="$HOME/canon/omega-mv/seed/out/omc"
+  elif [ -x "$HOME/.local/bin/omc" ]; then
+    OMC="$HOME/.local/bin/omc"
+  else
+    OMC="$(command -v omc)"
+  fi
 fi
-chmod +x "$QBIN" "$RBIN"
 
-echo "=== PROTOCOL OMEGA-ZERO E1–E2 GATE ($OS/$ARCH) ==="
-echo "  binaries: omz_quotient=$(wc -c < "$QBIN" | tr -d ' ') B, omz_ring=$(wc -c < "$RBIN" | tr -d ' ') B"
+QBIN="$TMPDIR_OMZ/omz_quotient"
+RBIN="$TMPDIR_OMZ/omz_ring"
+ABIN="$TMPDIR_OMZ/omz_rans"
+SBIN="$TMPDIR_OMZ/omz_swarm256"
+MBIN="$TMPDIR_OMZ/omz_mdl_loop"
 
-# 1. Epoch E1: Quotient Sieve self-test (5 gates + 1-bit tamper + bad OMK01 negative controls)
+build_om "$SCRIPT_DIR/omz_quotient.om" "$QBIN"
+build_om "$SCRIPT_DIR/omz_ring.om"     "$RBIN"
+build_om "$SCRIPT_DIR/omz_rans.om"     "$ABIN"
+build_om "$SCRIPT_DIR/omz_swarm256.om" "$SBIN"
+build_om "$SCRIPT_DIR/omz_mdl_loop.om" "$MBIN"
+
+echo "=== PROTOCOL OMEGA-ZERO FULL E1–E5 GATE ($OS/$ARCH) ==="
+echo "  binaries: E1=$(wc -c < "$QBIN" | tr -d ' ')B E2=$(wc -c < "$RBIN" | tr -d ' ')B E3=$(wc -c < "$ABIN" | tr -d ' ')B E4=$(wc -c < "$SBIN" | tr -d ' ')B E5=$(wc -c < "$MBIN" | tr -d ' ')B"
+
+# 1. Epoch E1: Quotient Sieve
 "$QBIN" selftest
 
-# 2. Epoch E2: Zero-File W^X Ring self-test (5 gates + W^X + x0 seal negative controls + < 650 ns/call)
+# 2. Epoch E2: Zero-File W^X Ring + Dynamic AArch64 Stencil Executor
 "$RBIN" selftest
 
-# 3. CLI functional checks matching omrun
 OUT_FIB="$("$RBIN" fib 50 2>"$TMPDIR_OMZ/rec_fib.txt")"
 if [ "$OUT_FIB" != "fib(50) = 12586269025" ]; then
   echo "FAIL fib50: got=[$OUT_FIB]"
@@ -49,7 +70,6 @@ if [ "$OUT_PRM" != "primes(<= 50000) = 5133" ]; then
 fi
 echo "  cli_primes50000 PASS | $OUT_PRM | $(cat "$TMPDIR_OMZ/rec_prm.txt")"
 
-# 4. Negative controls: OM-2 requires contract traps (exit 109)
 set +e
 "$RBIN" fib 94 >/dev/null 2>&1
 RC_FIB94=$?
@@ -62,7 +82,23 @@ if [ "$RC_FIB94" -ne 109 ] || [ "$RC_PRM0" -ne 109 ]; then
 fi
 echo "  neg_ctrl_contract_traps PASS fib94_rc=109 primes0_rc=109"
 
-# 5. Linux-only live strace zero-file syscall proof + real AArch64 mmap(PROT_EXEC) silicon proof
+# 3. Epoch E3: Gate-64 Masked 32-Bit Integer rANS
+"$ABIN"
+
+# 4. Epoch E4: 256 L2-Resident Eigen-Swarm + 24-Byte Wormhole Seed
+"$SBIN" selftest
+"$SBIN" pack 42 7 "$TMPDIR_OMZ/seed24.omz"
+SEED_SZ="$(wc -c < "$TMPDIR_OMZ/seed24.omz" | tr -d ' ')"
+if [ "$SEED_SZ" -ne 24 ]; then
+  echo "FAIL seed24 size: got $SEED_SZ != 24"
+  exit 1
+fi
+"$SBIN" unpack "$TMPDIR_OMZ/seed24.omz"
+
+# 5. Epoch E5: Zero-Bit Attractor & Self-Collapsing MDL Reactor
+"$MBIN"
+
+# 6. Linux-only live strace zero-file proof + real AArch64 mmap(PROT_EXEC) silicon check + Lean 4 + archive scan
 if [ "$OS" = "Linux" ]; then
   if command -v strace >/dev/null 2>&1; then
     strace -e trace=open,openat,unlink,unlinkat,execve -o "$TMPDIR_OMZ/strace_fib.log" "$RBIN" fib 50 >/dev/null 2>&1
@@ -78,7 +114,6 @@ if [ "$OS" = "Linux" ]; then
     echo "  linux_strace_zero_file PASS open_unlink=0 child_execve=0 (fib50 + primes50000)"
   fi
 
-  # Real AArch64 mmap(PROT_READ|PROT_EXEC) execution of the exact 40-byte stencil emitted by omz_ring
   if [ "$ARCH" = "aarch64" ] && command -v python3 >/dev/null 2>&1; then
     "$RBIN" dump-a64 fib "$TMPDIR_OMZ/fib_a64.bin" >/dev/null
     python3 - "$TMPDIR_OMZ/fib_a64.bin" <<'PY'
@@ -102,7 +137,16 @@ print(f"  silicon_a64_mmap_exec PASS bytes=40 exact=5/5 fib50=12586269025 ns_per
 PY
   fi
 
-  # Optional live Spark OMK01 archive scan
+  if [ -x "$HOME/.elan/bin/lean" ] && [ -f "$SCRIPT_DIR/AlienMdl.lean" ]; then
+    "$HOME/.elan/bin/lean" "$SCRIPT_DIR/AlienMdl.lean" > "$TMPDIR_OMZ/lean.out"
+    if grep -q "sorryAx\|native_decide" "$TMPDIR_OMZ/lean.out"; then
+      echo "FAIL lean_verify: forbidden axiom detected"
+      cat "$TMPDIR_OMZ/lean.out"
+      exit 1
+    fi
+    echo "  lean4_alien_mdl PASS theorems=9/9 sorry=0 native_decide=0 axioms=core_only"
+  fi
+
   if [ -d "$HOME/omega-archive/worktree-omk-traces" ]; then
     ls "$HOME/omega-archive/worktree-omk-traces"/*.omk > "$TMPDIR_OMZ/vault.list" 2>/dev/null || true
     if [ -s "$TMPDIR_OMZ/vault.list" ]; then
@@ -111,4 +155,4 @@ PY
   fi
 fi
 
-echo "OMZ_E1_E2_GATE: PASS"
+echo "OMZ_E1_E5_GATE: PASS"

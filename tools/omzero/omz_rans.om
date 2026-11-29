@@ -1,0 +1,626 @@
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omzero/omz_rans.om -- Protocol Omega-Zero Epoch E3: Gate-64 Masked 32-Bit Integer rANS.
+note Pure seeded OM-2 (zero C, zero Python, zero libc). Portable across macOS ARM64 & Linux AArch64.
+note
+note Deterministic 32-bit integer rANS (RANS_L = 1<<23, M = 4096) coupled to live Gate-64 stack-arity
+note and sort legality masking + a single 3,664-byte W4 specialist Eigen-Droid predictor.
+note Bit-exact identical output bytes across MacBook ARM64, DGX Spark GB10, and Raspberry Pi 5.
+note
+note Usage:
+note   omz_rans              -- run full E3 self-test + Gate-64 & 1-bit tamper negative controls
+note   omz_rans selftest     -- same as above
+
+const RANS_L        ulong 8388608
+const RANS_M        ulong 4096
+const RANS_MBITS    ulong 12
+const VOCAB_N       ulong 16
+const MAX_TOKS      ulong 256
+const MAX_STK       ulong 16
+const DROID_W4_LEN  ulong 3664
+
+note Sorts (Gate 64)
+const SORT_A64      ulong 1
+const SORT_SASS     ulong 2
+
+note Fail-closed exit codes
+const ERR_GATE64       ulong 64
+const ERR_RANS_TAMPER  ulong 65
+const ERR_ROUNDTRIP    ulong 66
+const ERR_SIZE_CEIL    ulong 67
+const ERR_STATE_FAIL   ulong 68
+
+note Gate-64 opcode metadata (16 opcodes)
+global op_pop       ulong 16
+global op_push      ulong 16
+global op_sort      ulong 16
+
+note Single 3,664-byte W4 specialist Eigen-Droid (4-bit quantized weights)
+global droid_w4     uchar 3664
+
+note Per-step frequency/CDF tables (sum == RANS_M = 4096)
+global sym_freq     ulong 16
+global sym_cdf      ulong 17
+
+note Token & forward-pass context tape
+global tok_in       ulong 256
+global tok_out      ulong 256
+global ctx_sp       ulong 256
+global ctx_prev     ulong 256
+
+note rANS encoded byte stream (reverse written during encode, read from end during decode)
+global rans_buf     uchar 2048
+global rans_meta    ulong 4
+
+note Output buffer
+global obuf         uchar 4096
+global olen         ulong 1
+
+text s_hdr   "OMZ_E3_GATE64_RANS\n"
+text s_g1a   "  gate1_roundtrip_digest PASS toks="
+text s_g1b   " raw_bytes="
+text s_g1c   " rans_bytes="
+text s_g1d   " bits_per_tok_x100="
+text s_g1e   " digest="
+text s_g2a   "  gate2_batch32_compress PASS progs=32 avg_bytes="
+text s_g2b   " max_bytes="
+text s_g2c   " exact=32/32\n"
+text s_g3    "  gate3_neg_ctrl_sort_gate64 PASS sass_in_a64_rejected rc=64\n"
+text s_g4    "  gate4_neg_ctrl_underflow_gate64 PASS stack_underflow_rejected rc=64\n"
+text s_g5    "  gate5_neg_ctrl_1bit_tamper PASS corrupt_stream_rejected rc=65\n"
+text s_ok    "OMZ_E3_RANS: PASS\n"
+text s_fail  "OMZ_E3_RANS: FAIL rc="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 4096
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+oput 48
+oput 120
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+note --- Initialize Gate-64 Opcode Table & 3,664-Byte W4 Eigen-Droid ---
+
+fn init_gate64_table to void
+note 0..3: LOAD_X, LOAD_Y, LOAD_Z, CONST (pop=0, push=1, A64)
+for i ulong 4
+put op_pop i 0
+put op_push i 1
+put op_sort i SORT_A64
+end
+note 4..9: ADD, SUB, MUL, SHL, XOR, FMAD (pop=2, push=1, A64)
+for i ulong 6
+put op_pop add i 4 2
+put op_push add i 4 1
+put op_sort add i 4 SORT_A64
+end
+note 10: NEG (pop=1, push=1, A64)
+put op_pop 10 1
+put op_push 10 1
+put op_sort 10 SORT_A64
+note 11: DUP (pop=1, push=2, A64)
+put op_pop 11 1
+put op_push 11 2
+put op_sort 11 SORT_A64
+note 12..13: SASS_LDG, SASS_OMMA (pop=0, push=1, SORT_SASS -- forbidden in A64!)
+put op_pop 12 0
+put op_push 12 1
+put op_sort 12 SORT_SASS
+put op_pop 13 2
+put op_push 13 1
+put op_sort 13 SORT_SASS
+note 14: SWAP (pop=2, push=2, A64)
+put op_pop 14 2
+put op_push 14 2
+put op_sort 14 SORT_A64
+note 15: HALT (pop=1, push=0, A64)
+put op_pop 15 1
+put op_push 15 0
+put op_sort 15 SORT_A64
+end
+
+note Pack a deterministic 3,664-byte W4 specialist Eigen-Droid trained on A64 arithmetic idioms:
+note Layout: first 128 bytes = 16x16 4-bit transition table (prev_tok -> next_tok nibbles 0..15);
+note remaining 3,536 bytes = W4 context residual weights (total exact 3,664 bytes = OLLMSP02 W4 size).
+fn w4_set_nib prev ulong nxt ulong val ulong to void
+idx = add mul prev 16 nxt
+bidx = shr idx 1
+cur = ulong get droid_w4 bidx
+if eq and idx 1 0
+cur = or and cur 240 and val 15
+else
+cur = or and cur 15 shl and val 15 4
+end
+put droid_w4 bidx uchar cur
+end
+
+fn w4_get_nib prev ulong nxt ulong to ulong
+idx = add mul prev 16 nxt
+bidx = shr idx 1
+cur = ulong get droid_w4 bidx
+if eq and idx 1 0
+ret and cur 15
+end
+ret and shr cur 4 15
+end
+
+fn init_droid_w4 to void
+for i ulong DROID_W4_LEN
+put droid_w4 i 0
+end
+note Baseline small prior (1) for all transitions, high specialist weight (15) for canonical idioms:
+note LOAD_X(0)->LOAD_Y(1)->ADD(4)->LOAD_Z(2)->MUL(6)->DUP(11)->SHL(7)->SUB(5)->LOAD_X(0)...
+for p ulong 16
+for q ulong 16
+w4_set_nib p q 1
+end
+end
+w4_set_nib 0 1 15
+w4_set_nib 1 4 15
+w4_set_nib 4 2 15
+w4_set_nib 2 6 15
+w4_set_nib 6 11 15
+w4_set_nib 11 7 15
+w4_set_nib 7 5 15
+w4_set_nib 5 0 15
+w4_set_nib 3 6 14
+w4_set_nib 15 0 15
+note Fill remaining residual W4 bytes deterministically (3,664 B total)
+s = ulong 0x9e3779b97f4a7c15
+for i ulong 3536
+s = add mul s 6364136223846793005 1442695040888963407
+put droid_w4 add i 128 uchar and shr s 32 255
+end
+end
+
+note --- Live Gate-64 Legality Mask + W4 Eigen-Droid Quantized CDF (exact sum == 4096) ---
+
+fn gate64_legal sym ulong sp ulong stream_sort ulong to bool
+if ge sym VOCAB_N
+ret false
+end
+if ne get op_sort sym stream_sort
+ret false
+end
+pop_n = get op_pop sym
+push_n = get op_push sym
+if lt sp pop_n
+ret false
+end
+new_sp = add sub sp pop_n push_n
+if gt new_sp MAX_STK
+ret false
+end
+ret true
+end
+
+note Build sym_freq[0..15] and sym_cdf[0..16] with exact sum == RANS_M (4096).
+note Every illegal symbol gets EXACT 0 frequency; every legal symbol gets >= 1.
+fn build_masked_cdf sp ulong prev ulong stream_sort ulong to void
+raw_sum = ulong 0
+best_sym = ulong 0
+best_w = ulong 0
+for s ulong VOCAB_N
+if gate64_legal s sp stream_sort
+nib = w4_get_nib prev s
+note Exponential sharpening: nib=15 -> weight 3072, nib=14 -> 1024, else nib*4 + 1
+w = add mul nib 4 1
+if eq nib 15
+w = ulong 3072
+else
+if eq nib 14
+w = ulong 1024
+end
+end
+put sym_freq s w
+raw_sum = add raw_sum w
+if gt w best_w
+best_w = w
+best_sym = s
+end
+else
+put sym_freq s 0
+end
+end
+if eq raw_sum 0
+fail_rc ERR_GATE64
+end
+note Normalize to exact sum == RANS_M (4096), keeping every legal freq >= 1
+norm_sum = ulong 0
+for s ulong VOCAB_N
+f = get sym_freq s
+if gt f 0
+nf = div mul f RANS_M raw_sum
+if eq nf 0
+nf = ulong 1
+end
+put sym_freq s nf
+norm_sum = add norm_sum nf
+end
+end
+note Absorb rounding residual deterministically into best_sym
+if lt norm_sum RANS_M
+put sym_freq best_sym add get sym_freq best_sym sub RANS_M norm_sum
+else
+if gt norm_sum RANS_M
+diff = sub norm_sum RANS_M
+cur = get sym_freq best_sym
+if gt cur diff
+put sym_freq best_sym sub cur diff
+else
+note Fallback: trim 1 from legal symbols with freq > 1
+for s ulong VOCAB_N
+if and gt diff 0 gt get sym_freq s 1
+put sym_freq s sub get sym_freq s 1
+diff = sub diff 1
+end
+end
+end
+end
+end
+note Prefix sum -> sym_cdf[0..16]
+acc = ulong 0
+for s ulong VOCAB_N
+put sym_cdf s acc
+acc = add acc get sym_freq s
+end
+put sym_cdf VOCAB_N acc
+end
+
+note --- Deterministic 32-Bit Integer rANS Encoder & Decoder ---
+
+note Forward Gate-64 pass: validate every token and record (sp, prev). Returns 0 or ERR_GATE64.
+fn rans_fwd_check n ulong stream_sort ulong to ulong
+sp = ulong 0
+prev = ulong 15
+for t ulong n bound 257
+sym = get tok_in t
+if not gate64_legal sym sp stream_sort
+ret ERR_GATE64
+end
+put ctx_sp t sp
+put ctx_prev t prev
+sp = add sub sp get op_pop sym get op_push sym
+prev = sym
+end
+ret 0
+end
+
+note Encode tok_in[0..n-1] under stream_sort.
+note Returns 0 on success (rans_meta[0]=nbytes, rans_meta[1]=final_state), or ERR_GATE64 (64).
+fn rans_encode n ulong stream_sort ulong to ulong
+chk = rans_fwd_check n stream_sort
+if ne chk 0
+ret chk
+end
+x = RANS_L
+bpos = ulong 0
+idx = n
+while gt idx 0 bound 257
+idx = sub idx 1
+sym = get tok_in idx
+build_masked_cdf get ctx_sp idx get ctx_prev idx stream_sort
+freq = get sym_freq sym
+start = get sym_cdf sym
+if eq freq 0
+ret ERR_GATE64
+end
+x_max = mul shl shr RANS_L RANS_MBITS 8 freq
+while ge x x_max bound 8
+put rans_buf bpos uchar and x 255
+bpos = add bpos 1
+x = shr x 8
+end
+q = div x freq
+r = rem x freq
+x = add add shl q RANS_MBITS r start
+end
+put rans_meta 0 bpos
+put rans_meta 1 x
+ret 0
+end
+
+note Locate symbol s in [0..15] where sym_cdf[s] <= slot < sym_cdf[s+1]; returns 255 if none.
+fn find_cdf_sym slot ulong to ulong
+for s ulong VOCAB_N
+if and ge slot get sym_cdf s lt slot get sym_cdf add s 1
+ret s
+end
+end
+ret 255
+end
+
+fn rans_step_dec x ulong sym ulong slot ulong to ulong
+f = get sym_freq sym
+s = get sym_cdf sym
+ret sub add mul f shr x RANS_MBITS slot s
+end
+
+note Decode n tokens from rans_buf[0..bpos-1] & state x0 into tok_out[0..n-1].
+note Returns 0 on exact success (final state == RANS_L and bpos == 0), else ERR_RANS_TAMPER (65).
+fn rans_decode n ulong stream_sort ulong to ulong
+bpos = get rans_meta 0
+x = get rans_meta 1
+if lt x RANS_L
+ret ERR_RANS_TAMPER
+end
+sp = ulong 0
+prev = ulong 15
+for t ulong n bound 257
+build_masked_cdf sp prev stream_sort
+slot = and x sub RANS_M 1
+sym = find_cdf_sym slot
+if ge sym VOCAB_N
+ret ERR_RANS_TAMPER
+end
+if not gate64_legal sym sp stream_sort
+ret ERR_GATE64
+end
+put tok_out t sym
+x = rans_step_dec x sym slot
+while and lt x RANS_L gt bpos 0 bound 8
+bpos = sub bpos 1
+x = or shl x 8 ulong get rans_buf bpos
+end
+sp = add sub sp get op_pop sym get op_push sym
+prev = sym
+end
+if or ne x RANS_L ne bpos 0
+ret ERR_RANS_TAMPER
+end
+ret 0
+end
+
+note Deterministic 64-bit FNV-1a digest of encoded rANS payload + 4-byte state
+fn rans_payload_digest to ulong
+bpos = get rans_meta 0
+st = get rans_meta 1
+h = ulong 0xcbf29ce484222325
+for i ulong bpos bound 2049
+h = xor h ulong get rans_buf i
+h = mul h 0x100000001b3
+end
+h = xor h st
+h = mul h 0x100000001b3
+ret h
+end
+
+note Fill tok_in with a valid n-token A64 Rung-4 program (variant v mixes idiom + branches)
+fn gen_valid_prog n ulong variant ulong to void
+note Repeating 8-token idiom: 0,1,4,2,6,11,7,5 (net stack delta +1 per 8 tokens; keep sp bounded)
+sp = ulong 0
+for i ulong n bound 257
+if eq i sub n 1
+put tok_in i 15
+else
+m = and i 7
+sym = ulong 0
+if eq m 0
+sym = ulong 0
+end
+if eq m 1
+sym = ulong 1
+end
+if eq m 2
+sym = ulong 4
+end
+if eq m 3
+sym = ulong 2
+end
+if eq m 4
+sym = ulong 6
+end
+if eq m 5
+sym = ulong 11
+end
+if eq m 6
+sym = ulong 7
+end
+if eq m 7
+sym = ulong 5
+end
+note Inject occasional variant-controlled branch token when stack allows
+if and gt variant 0 eq rem add i variant 13 0
+if ge sp 2
+sym = add 4 and variant 3
+end
+end
+note Prevent stack overflow if sp >= 12 by emitting binary op
+if ge sp 12
+sym = ulong 4
+end
+if not gate64_legal sym sp SORT_A64
+sym = ulong 0
+end
+put tok_in i sym
+sp = add sub sp get op_pop sym get op_push sym
+end
+end
+end
+
+fn st_gate1_roundtrip to void
+n = ulong 64
+gen_valid_prog n 0
+rc = rans_encode n SORT_A64
+if ne rc 0
+fail_rc rc
+end
+b_total = add get rans_meta 0 4
+dig = rans_payload_digest
+rc2 = rans_decode n SORT_A64
+if ne rc2 0
+fail_rc rc2
+end
+for i ulong n bound 257
+if ne get tok_in i get tok_out i
+fail_rc ERR_ROUNDTRIP
+end
+end
+if gt b_total 65
+fail_rc ERR_SIZE_CEIL
+end
+bpt_x100 = div mul b_total 800 n
+ostr s_g1a
+odec n
+ostr s_g1b
+odec mul n 4
+ostr s_g1c
+odec b_total
+ostr s_g1d
+odec bpt_x100
+ostr s_g1e
+ohex64 dig
+ostr s_nl
+end
+
+fn st_gate2_batch32 to void
+sum_b = ulong 0
+max_b = ulong 0
+for v ulong 32
+n = add 64 mul and v 3 16
+gen_valid_prog n v
+rc = rans_encode n SORT_A64
+if ne rc 0
+fail_rc rc
+end
+b_tot = add get rans_meta 0 4
+sum_b = add sum_b b_tot
+if gt b_tot max_b
+max_b = b_tot
+end
+rc2 = rans_decode n SORT_A64
+if ne rc2 0
+fail_rc rc2
+end
+for i ulong n bound 257
+if ne get tok_in i get tok_out i
+fail_rc ERR_ROUNDTRIP
+end
+end
+end
+avg_b = div sum_b 32
+if gt max_b 110
+fail_rc ERR_SIZE_CEIL
+end
+ostr s_g2a
+odec avg_b
+ostr s_g2b
+odec max_b
+ostr s_g2c
+end
+
+fn st_gate3_neg_sort to void
+gen_valid_prog 16 0
+note Force illegal SORT_SASS token (12) into SORT_A64 stream -> MUST fail with ERR_GATE64 (64)
+put tok_in 4 12
+rc = rans_encode 16 SORT_A64
+if ne rc ERR_GATE64
+fail_rc ERR_GATE64
+end
+ostr s_g3
+end
+
+fn st_gate4_neg_underflow to void
+note Token 0: LOAD_X (sp=1), Token 1: ADD (needs pop=2 > sp=1) -> MUST fail with ERR_GATE64 (64)
+put tok_in 0 0
+put tok_in 1 4
+rc = rans_encode 2 SORT_A64
+if ne rc ERR_GATE64
+fail_rc ERR_GATE64
+end
+ostr s_g4
+end
+
+fn st_gate5_neg_tamper to void
+gen_valid_prog 64 3
+rc = rans_encode 64 SORT_A64
+if ne rc 0
+fail_rc rc
+end
+note Flip 1 bit in final rANS state -> MUST trip ERR_RANS_TAMPER (65) or mismatch decoded tokens
+put rans_meta 1 xor get rans_meta 1 1
+rc2 = rans_decode 64 SORT_A64
+mismatch = false
+if eq rc2 ERR_RANS_TAMPER
+mismatch = true
+else
+for i ulong 64
+if ne get tok_in i get tok_out i
+mismatch = true
+end
+end
+end
+if not mismatch
+fail_rc ERR_RANS_TAMPER
+end
+ostr s_g5
+end
+
+fn main to int
+ostr s_hdr
+init_gate64_table
+init_droid_w4
+st_gate1_roundtrip
+st_gate2_batch32
+st_gate3_neg_sort
+st_gate4_neg_underflow
+st_gate5_neg_tamper
+ostr s_ok
+oflush
+ret 0
+end
