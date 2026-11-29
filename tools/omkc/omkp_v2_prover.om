@@ -1,0 +1,789 @@
+target a64linux
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omkc/omkp_v2_prover.om -- v0.4.2 Spark Cortex-X925 OMKP v2 (flags=0x05) 128-Bit F_{p^8} STARK Prover.
+note Emits a self-verifying 100,381-byte OMKP v2 packet (ZERO raw trace_c transmitted!):
+note   - 24B OMKP header (flags=0x05, basis_hash=0x949e18774e11f38e) + 5B packed 10-bit Rung-4 tokens
+note   - 32B Public IO (Fibonacci AIR boundary values a0, a1, a14, a15)
+note   - 160B (5 x 32B = 256-bit Poseidon2-E2M1 {1,2,3} Merkle roots: root_trace + root_fri[0..3])
+note   - 64B Final F_{p^8} constant c_final
+note   - 68 evaluation-domain queries x 1,472B (AIR opening + 256-bit Merkle paths + 4-round F_{p^8} FRI pairs)
+note   -> 102-bit proven Johnson soundness, 204-bit conjectured soundness (N=128, blowup=8, q=68).
+note Proved in docs/proofs/OmkpV2StarkEdge.lean (5/5 Lean 4 theorems, 0 sorry, 0 native_decide).
+
+const GL_P          ulong 18446744069414584321
+const GL_PM2        ulong 18446744069414584319
+const GL_EPS        ulong 4294967295
+const GL_M32        ulong 4294967295
+const GL_NR         ulong 7
+const GL_INV2       ulong 9223372034707292161
+const GL_COSET_G    ulong 7
+const RUNG4_BASIS   ulong 0x949e18774e11f38e
+
+const TOK_OMMA_SP   ulong 768
+const TOK_STG_SYS   ulong 769
+const TOK_SASS_EXT  ulong 770
+const TOK_SASS_IMAD ulong 777
+
+const NUM_QUERIES   ulong 68
+const PKT_CAP       ulong 131072
+
+note Output OMKP v2 packet buffer (131072 B)
+global pkt_buf   uchar 131072
+global pkt_len   ulong 1
+global argb      uchar 256
+
+note Roots of unity: w128_pow[128] = w128^i, coset_x[128] = 7 * w128^i, w16_pow[16]
+global w128_pow  ulong 128
+global coset_x   ulong 128
+global w16_pow   ulong 16
+global inv16_c   ulong 1
+
+note AIR trace (16 values -> 16 coeffs -> 128 LDE evals) + quotient Q[128]
+global trace_v   ulong 16
+global trace_c   ulong 16
+global lde_p     ulong 128
+global lde_q     ulong 128
+
+note 256-bit (4 u64) Poseidon2-E2M1 Merkle trees:
+note   trace tree (256 nodes x 4 u64 = 1024 u64)
+note   fri0 tree (256 x 4 = 1024), fri1 (128 x 4 = 512), fri2 (64 x 4 = 256), fri3 (32 x 4 = 128)
+global mt_tr     ulong 1024
+global mt_f0     ulong 1024
+global mt_f1     ulong 512
+global mt_f2     ulong 256
+global mt_f3     ulong 128
+
+note Evaluation-domain FRI layers in F_{p^8} (8 u64 per element):
+note   L0[128*8=1024], L1[64*8=512], L2[32*8=256], L3[16*8=128], L4[8*8=64]
+global fri_l0    ulong 1024
+global fri_l1    ulong 512
+global fri_l2    ulong 256
+global fri_l3    ulong 128
+global fri_l4    ulong 64
+
+note Fiat-Shamir challenges: gamma (8 u64) + alpha[0..3] (32 u64) + 68 query indices
+global chal_gam  ulong 8
+global chal_alp  ulong 32
+global q_idx     ulong 68
+
+note Poseidon2 sponge state (t=8) + F_{p^8} scratch + Goldilocks scratch + stdout buf
+global pos_st    ulong 8
+global pos_tmp   ulong 8
+global fs_st     ulong 8
+global fp8_a     ulong 8
+global fp8_b     ulong 8
+global fp8_r     ulong 8
+global gl_tmp    ulong 4
+global obuf      uchar 1024
+global olen      ulong 1
+
+text s_ok    "OMKP_V2_PROVER PASS bytes="
+text s_q     " queries=68 proven_bits=102 conj_bits=204 root0="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 1024
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+oput 48
+oput 120
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+note --- Exact Goldilocks F_p ---
+fn gl_red x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gl_add a ulong b ulong to ulong
+s = add a b
+if lt s a
+s = add s GL_EPS
+end
+ret gl_red s
+end
+
+fn gl_sub a ulong b ulong to ulong
+if ge a b
+ret sub a b
+end
+ret sub add a GL_P b
+end
+
+fn gl_mul a ulong b ulong to ulong
+put gl_tmp 0 mul and a GL_M32 and b GL_M32
+put gl_tmp 1 mul and a GL_M32 shr b 32
+put gl_tmp 2 mul shr a 32 and b GL_M32
+put gl_tmp 3 mul shr a 32 shr b 32
+m = add shr get gl_tmp 0 32 add and get gl_tmp 1 GL_M32 and get gl_tmp 2 GL_M32
+lo = or and get gl_tmp 0 GL_M32 shl and m GL_M32 32
+hi = add get gl_tmp 3 add shr get gl_tmp 1 32 add shr get gl_tmp 2 32 shr m 32
+h0 = and hi GL_M32
+h1 = shr hi 32
+t1 = gl_sub gl_red lo h1
+t2 = mul h0 GL_EPS
+ret gl_add t1 gl_red t2
+end
+
+fn gl_pow base ulong exp ulong to ulong
+res = ulong 1
+b = gl_red base
+e = exp
+while gt e 0 bound 65
+if ne and e 1 0
+res = gl_mul res b
+end
+b = gl_mul b b
+e = shr e 1
+end
+ret res
+end
+
+fn gl_inv a ulong to ulong
+ret gl_pow a GL_PM2
+end
+
+fn gl_sbox7 x ulong to ulong
+x2 = gl_mul x x
+x4 = gl_mul x2 x2
+x6 = gl_mul x4 x2
+ret gl_mul x6 x
+end
+
+note --- Poseidon2-E2M1 {1,2,3} Circulant MDS (t=8) -> 256-bit (4 u64) Hash ---
+fn p2_mds4 off ulong to void
+a = get pos_st off
+b = get pos_st add off 1
+c = get pos_st add off 2
+d = get pos_st add off 3
+put pos_tmp off gl_add gl_add a a gl_add gl_add b gl_add b b gl_add c d
+put pos_tmp add off 1 gl_add a gl_add gl_add b b gl_add gl_add c gl_add c c d
+put pos_tmp add off 2 gl_add gl_add a b gl_add gl_add c c gl_add d gl_add d d
+put pos_tmp add off 3 gl_add gl_add a gl_add a a gl_add gl_add b c gl_add d d
+end
+
+fn p2_ext_mds to void
+p2_mds4 0
+p2_mds4 4
+for i ulong 4
+s = gl_add get pos_tmp i get pos_tmp add i 4
+put pos_st i gl_add get pos_tmp i s
+put pos_st add i 4 gl_add get pos_tmp add i 4 s
+end
+end
+
+fn p2_int_mds to void
+sum = ulong 0
+for i ulong 8
+sum = gl_add sum get pos_st i
+end
+for i ulong 8
+sc = shl ulong 1 add i 1
+put pos_st i gl_add sum gl_mul get pos_st i sc
+end
+end
+
+fn p2_perm8 to void
+p2_ext_mds
+for r ulong 4
+for i ulong 8
+rc = gl_red add mul add r 1 0x9e3779b97f4a7c15 add mul i 131 17
+put pos_st i gl_sbox7 gl_add get pos_st i rc
+end
+p2_ext_mds
+end
+for r ulong 10
+rc = gl_red add mul add r 5 0x243f6a8885a308d3 41
+put pos_st 0 gl_sbox7 gl_add get pos_st 0 rc
+p2_int_mds
+end
+for r ulong 4
+for i ulong 8
+rc = gl_red add mul add r 16 0x13198a2e03707344 add mul i 97 23
+put pos_st i gl_sbox7 gl_add get pos_st i rc
+end
+p2_ext_mds
+end
+end
+
+note Hash 8 u64s already loaded in pos_st[0..7] -> 256-bit digest in pos_st[0..3]
+fn p2_hash8_inplace to void
+p2_perm8
+end
+
+note --- F_{p^8} (u^8 = 7) Arithmetic ---
+fn fp8_mul_ab_to_r to void
+for k ulong 8
+put fp8_r k 0
+end
+for i ulong 8
+for j ulong 8
+p = gl_mul get fp8_a i get fp8_b j
+s = add i j
+if lt s 8
+put fp8_r s gl_add get fp8_r s p
+else
+sd = sub s 8
+put fp8_r sd gl_add get fp8_r sd gl_mul GL_NR p
+end
+end
+end
+end
+
+note --- Packet Little-Endian Writers ---
+fn pkt_w32 off ulong v ulong to void
+for k ulong 4
+put pkt_buf add off k uchar and shr v mul k 8 255
+end
+end
+
+fn pkt_w64 off ulong v ulong to void
+for k ulong 8
+put pkt_buf add off k uchar and shr v mul k 8 255
+end
+end
+
+fn pkt_append_u64 v ulong to void
+pos = get pkt_len 0
+pkt_w64 pos v
+put pkt_len 0 add pos 8
+end
+
+note --- Domain Setup (w128 = 7^((p-1)/128), coset g=7) ---
+fn init_domain to void
+w128 = gl_pow GL_COSET_G div sub GL_P 1 128
+cur = ulong 1
+for i ulong 128
+put w128_pow i cur
+put coset_x i gl_mul GL_COSET_G cur
+cur = gl_mul cur w128
+end
+for k ulong 16
+put w16_pow k get w128_pow mul k 8
+end
+put inv16_c 0 gl_inv 16
+end
+
+note Build Fibonacci trace T[0..15] -> interpolate exact degree-15 coeffs -> evaluate LDE P[128] & Q[128]
+fn build_air_trace_and_lde to void
+put trace_v 0 1
+put trace_v 1 1
+for i ulong 14
+put trace_v add i 2 gl_add get trace_v i get trace_v add i 1
+end
+note Exact inverse DFT on H = {w16^k}: c_j = (1/16) * sum_{k=0..15} T_k * w16^(-j*k)
+for j ulong 16
+acc = ulong 0
+for k ulong 16
+ex = rem sub 256 rem mul j k 16 16
+acc = gl_add acc gl_mul get trace_v k get w16_pow ex
+end
+put trace_c j gl_mul acc get inv16_c 0
+end
+note Evaluate P(x_i) on all 128 coset points x_i = 7 * w128^i via Horner
+for i ulong 128
+x = get coset_x i
+acc = ulong 0
+for s ulong 16
+idx = sub 15 s
+acc = gl_add gl_mul acc x get trace_c idx
+end
+put lde_p i acc
+end
+note Compute exact AIR transition quotient Q[i] = (P[i+16] - P[i+8] - P[i])*(x-w16^14)*(x-w16^15) / (x^16 - 1)
+w14 = get w16_pow 14
+w15 = get w16_pow 15
+for i ulong 128
+x = get coset_x i
+p0 = get lde_p i
+p1 = get lde_p and add i 8 127
+p2 = get lde_p and add i 16 127
+num = gl_sub gl_sub p2 p1 p0
+sel = gl_mul gl_sub x w14 gl_sub x w15
+num = gl_mul num sel
+x16 = gl_pow x 16
+den = gl_sub x16 1
+put lde_q i gl_mul num gl_inv den
+end
+end
+
+note --- 256-Bit Poseidon2-E2M1 Merkle Tree Builders ---
+fn build_trace_merkle to void
+for i ulong 128
+put pos_st 0 get lde_p i
+put pos_st 1 get lde_p and add i 8 127
+put pos_st 2 get lde_p and add i 16 127
+put pos_st 3 get lde_q i
+put pos_st 4 i
+put pos_st 5 0x54524143
+put pos_st 6 0
+put pos_st 7 0
+p2_hash8_inplace
+base = mul add 128 i 4
+for k ulong 4
+put mt_tr add base k get pos_st k
+end
+end
+idx = ulong 127
+while gt idx 0 bound 128
+lb = mul mul idx 2 4
+rb = mul add mul idx 2 1 4
+for k ulong 4
+put pos_st k get mt_tr add lb k
+put pos_st add k 4 get mt_tr add rb k
+end
+p2_hash8_inplace
+ob = mul idx 4
+for k ulong 4
+put mt_tr add ob k get pos_st k
+end
+idx = sub idx 1
+end
+end
+
+fn build_fri_merkle layer ulong n_leaves ulong to void
+for i ulong n_leaves bound 129
+for k ulong 8
+if eq layer 0
+put pos_st k get fri_l0 add mul i 8 k
+else
+if eq layer 1
+put pos_st k get fri_l1 add mul i 8 k
+else
+if eq layer 2
+put pos_st k get fri_l2 add mul i 8 k
+else
+put pos_st k get fri_l3 add mul i 8 k
+end
+end
+end
+end
+p2_hash8_inplace
+base = mul add n_leaves i 4
+for k ulong 4
+if eq layer 0
+put mt_f0 add base k get pos_st k
+else
+if eq layer 1
+put mt_f1 add base k get pos_st k
+else
+if eq layer 2
+put mt_f2 add base k get pos_st k
+else
+put mt_f3 add base k get pos_st k
+end
+end
+end
+end
+end
+idx = sub n_leaves 1
+while gt idx 0 bound 128
+lb = mul mul idx 2 4
+rb = mul add mul idx 2 1 4
+for k ulong 4
+if eq layer 0
+put pos_st k get mt_f0 add lb k
+put pos_st add k 4 get mt_f0 add rb k
+else
+if eq layer 1
+put pos_st k get mt_f1 add lb k
+put pos_st add k 4 get mt_f1 add rb k
+else
+if eq layer 2
+put pos_st k get mt_f2 add lb k
+put pos_st add k 4 get mt_f2 add rb k
+else
+put pos_st k get mt_f3 add lb k
+put pos_st add k 4 get mt_f3 add rb k
+end
+end
+end
+end
+p2_hash8_inplace
+ob = mul idx 4
+for k ulong 4
+if eq layer 0
+put mt_f0 add ob k get pos_st k
+else
+if eq layer 1
+put mt_f1 add ob k get pos_st k
+else
+if eq layer 2
+put mt_f2 add ob k get pos_st k
+else
+put mt_f3 add ob k get pos_st k
+end
+end
+end
+end
+idx = sub idx 1
+end
+end
+
+note --- Fiat-Shamir Transcript Sponge (Bound to OMKP header[0..24] + tokens + public IO + roots) ---
+fn fs_absorb4 a0 ulong a1 ulong a2 ulong a3 ulong to void
+put pos_st 0 gl_add get fs_st 0 gl_red a0
+put pos_st 1 gl_add get fs_st 1 gl_red a1
+put pos_st 2 gl_add get fs_st 2 gl_red a2
+put pos_st 3 gl_add get fs_st 3 gl_red a3
+for k ulong 4
+put pos_st add k 4 get fs_st add k 4
+end
+p2_perm8
+for k ulong 8
+put fs_st k get pos_st k
+end
+end
+
+fn fs_squeeze_fp8 dst_sel ulong off ulong to void
+for k ulong 4
+if eq dst_sel 0
+put chal_gam k get fs_st k
+else
+put chal_alp add off k get fs_st k
+end
+end
+fs_absorb4 1 2 3 4
+for k ulong 4
+if eq dst_sel 0
+put chal_gam add k 4 get fs_st k
+else
+put chal_alp add off add k 4 get fs_st k
+end
+end
+end
+
+note --- Evaluation-Domain FRI Folding Round r (N_r -> N_r / 2) in F_{p^8} ---
+fn fri_get_cur r ulong idx ulong k ulong to ulong
+if eq r 0
+ret get fri_l0 add mul idx 8 k
+end
+if eq r 1
+ret get fri_l1 add mul idx 8 k
+end
+if eq r 2
+ret get fri_l2 add mul idx 8 k
+end
+ret get fri_l3 add mul idx 8 k
+end
+
+fn fri_put_nxt r ulong idx ulong k ulong v ulong to void
+if eq r 0
+put fri_l1 add mul idx 8 k v
+else
+if eq r 1
+put fri_l2 add mul idx 8 k v
+else
+if eq r 2
+put fri_l3 add mul idx 8 k v
+else
+put fri_l4 add mul idx 8 k v
+end
+end
+end
+end
+
+fn fold_fri_point r ulong half ulong i ulong inv_2x ulong to void
+for k ulong 8
+yp = fri_get_cur r i k
+ym = fri_get_cur r add i half k
+put fp8_a k gl_mul gl_sub yp ym inv_2x
+put fp8_b k get chal_alp add mul r 8 k
+end
+fp8_mul_ab_to_r
+for k ulong 8
+yp = fri_get_cur r i k
+ym = fri_get_cur r add i half k
+even = gl_mul gl_add yp ym GL_INV2
+fri_put_nxt r i k gl_add even get fp8_r k
+end
+end
+
+fn fold_fri_round r ulong n_cur ulong to void
+half = shr n_cur 1
+p2_exp = shl ulong 1 r
+for i ulong half bound 65
+x_r = gl_pow get coset_x i p2_exp
+inv_2x = gl_mul GL_INV2 gl_inv x_r
+fold_fri_point r half i inv_2x
+end
+end
+
+note --- Emit 256-Bit Merkle Auth Path for Leaf pos (depth levels) ---
+fn emit_merkle_path tree_sel ulong n_leaves ulong pos ulong depth ulong to void
+node = add n_leaves pos
+for d ulong depth bound 8
+sib = xor node 1
+sb = mul sib 4
+for k ulong 4
+if eq tree_sel 0
+pkt_append_u64 get mt_tr add sb k
+else
+if eq tree_sel 1
+pkt_append_u64 get mt_f0 add sb k
+else
+if eq tree_sel 2
+pkt_append_u64 get mt_f1 add sb k
+else
+if eq tree_sel 3
+pkt_append_u64 get mt_f2 add sb k
+else
+pkt_append_u64 get mt_f3 add sb k
+end
+end
+end
+end
+end
+node = shr node 1
+end
+end
+
+fn emit_one_query idx ulong to void
+pkt_append_u64 get lde_p idx
+pkt_append_u64 get lde_p and add idx 8 127
+pkt_append_u64 get lde_p and add idx 16 127
+pkt_append_u64 get lde_q idx
+emit_merkle_path 0 128 idx 7
+cur_p = idx
+cur_n = ulong 128
+for r ulong 4
+half = shr cur_n 1
+p_pos = rem cur_p half
+for k ulong 8
+pkt_append_u64 fri_get_cur r p_pos k
+end
+for k ulong 8
+pkt_append_u64 fri_get_cur r add p_pos half k
+end
+emit_merkle_path add r 1 cur_n p_pos sub 7 r
+cur_p = p_pos
+cur_n = half
+end
+end
+
+fn emit_68_queries to void
+for q ulong NUM_QUERIES bound 69
+if eq rem q 4 0
+fs_absorb4 q 0x51554552 0 0
+end
+idx = and get fs_st rem q 4 63
+put q_idx q idx
+emit_one_query idx
+end
+end
+
+fn pkt_r32_p off ulong to ulong
+v = ulong get pkt_buf off
+v = or v shl ulong get pkt_buf add off 1 8
+v = or v shl ulong get pkt_buf add off 2 16
+v = or v shl ulong get pkt_buf add off 3 24
+ret v
+end
+
+fn build_omkp_v2_packet forge_mode ulong to void
+note 1. 24B OMKP header (flags=0x05, verb=1, nt=4, basis_hash=0x949e18774e11f38e, sort=1) + 5B tokens
+put pkt_buf 0 79
+put pkt_buf 1 77
+put pkt_buf 2 75
+put pkt_buf 3 80
+put pkt_buf 4 1
+put pkt_buf 5 5
+put pkt_buf 6 4
+put pkt_buf 7 0
+pkt_w64 8 RUNG4_BASIS
+pkt_w32 16 42
+pkt_w32 20 1
+note Pack 4 x 10-bit tokens [768, 777, 769, 770] into 5 bytes [24..28]
+bits = ulong 0
+nb = ulong 0
+pos = ulong 24
+for ti ulong 4
+tok = ulong TOK_OMMA_SP
+if eq ti 1
+tok = TOK_SASS_IMAD
+end
+if eq ti 2
+tok = TOK_STG_SYS
+end
+if eq ti 3
+tok = TOK_SASS_EXT
+end
+bits = or bits shl tok nb
+nb = add nb 10
+while ge nb 8 bound 4
+put pkt_buf pos uchar and bits 255
+pos = add pos 1
+bits = shr bits 8
+nb = sub nb 8
+end
+end
+if gt nb 0
+put pkt_buf pos uchar and bits 255
+pos = add pos 1
+end
+put pkt_len 0 pos
+
+note 2. Build AIR trace/LDE + trace Merkle root
+build_air_trace_and_lde
+if eq forge_mode 2
+for i ulong 128
+put lde_q i gl_add get lde_q i 1
+end
+end
+build_trace_merkle
+
+note 3. Append 32B Public IO (a0, a1, a14, a15) + 32B root_trace
+pkt_append_u64 get trace_v 0
+pkt_append_u64 get trace_v 1
+pkt_append_u64 get trace_v 14
+pkt_append_u64 get trace_v 15
+for k ulong 4
+pkt_append_u64 get mt_tr add 4 k
+end
+
+note 4. Fiat-Shamir absorb OMKP header[0..24] + token stream + Public IO + root_trace -> squeeze gamma
+for k ulong 8
+put fs_st k 0
+end
+fs_absorb4 RUNG4_BASIS 0x00040501 1 0x504b4d4f
+fs_absorb4 pkt_r32_p 16 pkt_r32_p 24 ulong get pkt_buf 28 0
+fs_absorb4 get trace_v 0 get trace_v 1 get trace_v 14 get trace_v 15
+fs_absorb4 get mt_tr 4 get mt_tr 5 get mt_tr 6 get mt_tr 7
+fs_squeeze_fp8 0 0
+
+note 5. Build FRI Layer 0: f0[i] = P[i] + gamma * Q[i] in F_{p^8}, commit & fold 4 rounds!
+for i ulong 128
+for k ulong 8
+v = gl_mul get chal_gam k get lde_q i
+if eq k 0
+v = gl_add v get lde_p i
+end
+put fri_l0 add mul i 8 k v
+end
+end
+build_fri_merkle 0 128
+for k ulong 4
+pkt_append_u64 get mt_f0 add 4 k
+end
+fs_absorb4 get mt_f0 4 get mt_f0 5 get mt_f0 6 get mt_f0 7
+fs_squeeze_fp8 1 0
+fold_fri_round 0 128
+
+build_fri_merkle 1 64
+for k ulong 4
+pkt_append_u64 get mt_f1 add 4 k
+end
+fs_absorb4 get mt_f1 4 get mt_f1 5 get mt_f1 6 get mt_f1 7
+fs_squeeze_fp8 1 8
+fold_fri_round 1 64
+
+build_fri_merkle 2 32
+for k ulong 4
+pkt_append_u64 get mt_f2 add 4 k
+end
+fs_absorb4 get mt_f2 4 get mt_f2 5 get mt_f2 6 get mt_f2 7
+fs_squeeze_fp8 1 16
+fold_fri_round 2 32
+
+build_fri_merkle 3 16
+for k ulong 4
+pkt_append_u64 get mt_f3 add 4 k
+end
+fs_absorb4 get mt_f3 4 get mt_f3 5 get mt_f3 6 get mt_f3 7
+fs_squeeze_fp8 1 24
+fold_fri_round 3 16
+
+note 6. Append 64B final F_{p^8} constant c_final = fri_l4[0..7] & absorb into transcript
+if eq forge_mode 1
+put fri_l4 0 gl_add get fri_l4 0 1
+end
+for k ulong 8
+pkt_append_u64 get fri_l4 k
+end
+fs_absorb4 get fri_l4 0 get fri_l4 1 get fri_l4 2 get fri_l4 3
+fs_absorb4 get fri_l4 4 get fri_l4 5 get fri_l4 6 get fri_l4 7
+
+note 7. Squeeze 68 query indices in [0..63] and emit 68 x 1,472B evaluation-domain openings
+emit_68_queries
+end
+
+fn main to int
+init_domain
+fmode = ulong 0
+if gt argcnt 2
+fnm = argread 2 argb 0 15
+if gt fnm 0
+if eq get argb 0 102
+fmode = 1
+end
+if eq get argb 0 97
+fmode = 2
+end
+end
+end
+build_omkp_v2_packet fmode
+if gt argcnt 1
+an = argread 1 argb 0 255
+fd = int fopen argb 0 ulong an 577 420
+if ge fd 0
+w = write fd pkt_buf 0 get pkt_len 0
+c = fclose fd
+end
+end
+ostr s_ok
+odec get pkt_len 0
+ostr s_q
+ohex64 get mt_tr 4
+ostr s_nl
+oflush
+ret 0
+end

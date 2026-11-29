@@ -1,0 +1,3 @@
+32cbbdf88251a7f0e893c117db67d2e769300d38dcab67ad0785277e3627b629  docs/proofs/OmkpV2StarkEdge.lean
+05d929b29d0a64f87617df168f3bfa446deed4dfdee2c1aeee085ae01db69648  tools/omkc/omkp_v2_prover.om
+2eef569e8b1002bdaf66a538243a92f7f1b079642753505f2a09788a393b4f4b  tools/omkc/omega_edge.om
