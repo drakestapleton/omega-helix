@@ -12,7 +12,11 @@
 
 set -eu
 
-SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+SELF="$0"
+if [ -L "$SELF" ]; then
+  SELF="$(readlink "$SELF")"
+fi
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)"
 REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)"
 OMC="${OMRUN_OMC:-$HOME/.local/bin/omc}"
 SYNTH="${OMRUN_SYNTH:-$REPO_ROOT/bin/omsynth-macos}"

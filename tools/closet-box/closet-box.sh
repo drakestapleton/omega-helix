@@ -4,7 +4,11 @@
 # Verifies Pi 5 pure-OM-2 edge + DGX Spark GB10 VFIO/AI + Apple Silicon omrun disposable software.
 set -eu
 
-SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+SELF="$0"
+if [ -L "$SELF" ]; then
+  SELF="$(readlink "$SELF")"
+fi
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)"
 OMC_SPARK="${OMC_SPARK:-~/canon/omega-mv/seed/out/omc}"
 
 echo "========================================================================"
