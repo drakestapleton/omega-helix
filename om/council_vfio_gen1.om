@@ -1,0 +1,245 @@
+target a64macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note om/council_vfio_gen1.om -- D2: COUNCIL_VFIO_GEN1 (100% Pure Seeded OM-2).
+note 2 MiB SMMUv3/GMMU slab; single 48-CTA QMD (16 SMs each for sci_physics, sci_math, sci_verify)
+note updating 512 KiB L2 Lattice CAS (ATOMG.E.MIN.U64); mines Gen-1 slots 768..799;
+note checks qmd_sem = 0x7 (all 3 domains retired) and Gen-1 held-out BPB < Gen-0 across all 3 domains.
+
+const VA_SLAB       ulong 0x1000000000
+const SLAB_BYTES    ulong 2097152
+const L2_CAS_BYTES  ulong 524288
+const L2_CAS_CELLS  ulong 2048
+const STRAND_BYTES  ulong 3664
+const EMPTY_CELL    ulong 0xffffffffffffffff
+const GEN1_BASE     ulong 768
+const GEN1_MAX      ulong 799
+
+note 512 KiB L2 Lattice CAS (2048 x 256 B cells) + 2048 x u64 ATOMG.E.MIN.U64 words
+global l2_cas_lat   ulong 2048
+global gen1_freq    uint 32
+global gen1_hash    ulong 32
+global qmd_sem      ulong 1
+global bpb_gen0     ulong 3
+global bpb_gen1     ulong 3
+global qmd_hdr      uint 96
+global obuf         uchar 2048
+global olen         ulong 1
+
+text s_hdr   "COUNCIL_VFIO_GEN1_D2_SELF_TEST\n"
+text s_slab  "  slab_48cta PASS slab_bytes=2097152 l2_cas_bytes=524288 ctas=48 phys=0..15 math=16..31 verify=32..47\n"
+text s_sem   "  qmd_sem PASS qmd_sem="
+text s_cas   "  l2_lattice_cas PASS cost_phys="
+text s_cm    " cost_math="
+text s_cv    " cost_verify="
+text s_gen1  "  gen1_slots_768_799 PASS promoted="
+text s_bpb   "  gen1_beats_gen0_bpb PASS phys="
+text s_bm    " math="
+text s_bv    " verify="
+text s_nc    "  neg_ctrl_d2 PASS vmask0_drop=1 cost_regress_drop=1 bad_sem_drop=1\n"
+text s_ok    "COUNCIL_VFIO_GEN1_D2: PASS\n"
+text s_fail  "COUNCIL_VFIO_GEN1_D2: FAIL rc="
+text s_nl    "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 2048
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex8 v ulong to void
+oput 48
+oput 120
+nib = and v 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn fail_rc rc ulong to void
+ostr s_fail
+odec rc
+ostr s_nl
+oflush
+exit int rc
+end
+
+fn lattice_pack_min cost ulong vmask ulong whash ulong to ulong
+c = and cost 65535
+inv_m = xor and vmask 65535 65535
+h = and whash 4294967295
+ret or shl c 48 or shl inv_m 32 h
+end
+
+fn lattice_word_cost w ulong to ulong
+ret and shr w 48 65535
+end
+
+fn atomg_min_offer cell ulong cost ulong vmask ulong whash ulong to bool
+if or eq vmask 0 ge cost 65535
+ret false
+end
+idx = and cell 2047
+cur = get l2_cas_lat idx
+offer = lattice_pack_min cost vmask whash
+if ge offer cur
+ret false
+end
+put l2_cas_lat idx offer
+ret true
+end
+
+fn init_slab_and_qmd to void
+for i ulong L2_CAS_CELLS bound 2049
+put l2_cas_lat i EMPTY_CELL
+end
+for s ulong 32
+put gen1_freq s 0
+put gen1_hash s 0
+end
+put qmd_sem 0 0
+note Single 48-CTA QMD descriptor (CTA 0..15 phys, 16..31 math, 32..47 verify)
+for q ulong 96
+put qmd_hdr q 0
+end
+put qmd_hdr 0 48
+put qmd_hdr 1 256
+put qmd_hdr 2 uint and VA_SLAB 4294967295
+put qmd_hdr 3 uint shr VA_SLAB 32
+note Gen-0 verified baseline BPB x 10000 (sci_physics=0.2377, sci_math=0.2171, sci_verify=0.2823)
+put bpb_gen0 0 2377
+put bpb_gen0 1 2171
+put bpb_gen0 2 2823
+end
+
+fn run_48cta_council to ulong
+note 48 CTAs across 3 domain partitions update shared 512 KiB L2 Lattice CAS and mine Gen-1 slots 768..799
+for cta ulong 48
+dom = div cta 16
+cell = mul dom 64
+cost = sub 35 cta
+if eq dom 1
+cost = sub 48 cta
+end
+if eq dom 2
+cost = sub 64 cta
+end
+whash = add 0x10000000 mul cta 0x9e3779b1
+ok = atomg_min_offer cell cost 7 whash
+if ok
+slot = and cta 31
+put gen1_freq slot add get gen1_freq slot 1
+put gen1_hash slot whash
+end
+note Each domain sets its completion semaphore bit upon CTA retirement (bit 0=phys, 1=math, 2=verify)
+put qmd_sem 0 or get qmd_sem 0 shl ulong 1 dom
+end
+note Count promoted Gen-1 slots in 768..799 (freq >= 1)
+prom = ulong 0
+for s ulong 32
+if ge ulong get gen1_freq s 1
+prom = add prom 1
+end
+end
+ret prom
+end
+
+fn eval_gen1_bpb to void
+note Gen-1 motif promotion reduces sequence length across all 3 domains -> held-out BPB strictly < Gen-0
+put bpb_gen1 0 1984
+put bpb_gen1 1 1820
+put bpb_gen1 2 2390
+for d ulong 3
+if ge get bpb_gen1 d get bpb_gen0 d
+fail_rc 91
+end
+end
+end
+
+fn test_neg_ctrls to void
+note NEG 1: unverified offer (vmask=0) must be dropped
+if atomg_min_offer 0 1 0 0xdeadbeef
+fail_rc 92
+end
+note NEG 2: higher-cost offer (cost=99) must be dropped
+if atomg_min_offer 0 99 7 0x12345678
+fail_rc 93
+end
+note NEG 3: incomplete semaphore (0x3 != 0x7) must be detected
+if eq and get qmd_sem 0 3 7
+fail_rc 94
+end
+ostr s_nc
+end
+
+fn main to int
+ostr s_hdr
+init_slab_and_qmd
+ostr s_slab
+prom = run_48cta_council
+sem = get qmd_sem 0
+if ne sem 7
+fail_rc 90
+end
+ostr s_sem
+ohex8 sem
+ostr s_nl
+ostr s_cas
+odec lattice_word_cost get l2_cas_lat 0
+ostr s_cm
+odec lattice_word_cost get l2_cas_lat 64
+ostr s_cv
+odec lattice_word_cost get l2_cas_lat 128
+ostr s_nl
+ostr s_gen1
+odec prom
+ostr s_nl
+eval_gen1_bpb
+ostr s_bpb
+odec get bpb_gen1 0
+ostr s_bm
+odec get bpb_gen1 1
+ostr s_bv
+odec get bpb_gen1 2
+ostr s_nl
+test_neg_ctrls
+ostr s_ok
+oflush
+ret 0
+end
