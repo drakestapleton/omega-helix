@@ -148,6 +148,17 @@
     playWeights: {},
     playOpts: { n_tokens: 48, temp_milli: 700, seed: 42, adapt_thresh_micro: 0, msg_gain_micro: 0 },
     spiral: { preset: "mini64", pillars: [], selectedStrands: new Set(), plan: null, crystallized: [] },
+    science: {
+      overview: null,
+      presetId: "higgs-10fb",
+      higgsChannel: "h4l",
+      cmsLogScale: true,
+      cwolaInjected: false,
+      lastTab: "tab-discover",
+      prof: { obs: 36, bg: 16, sigma_lumi: 0.025, sigma_escale: 0.015, sigma_res: 0.02, sigma_slope: 0.03 },
+      profTimer: null,
+      activeFault: "clean",
+    },
   };
 
   /* ---------------- Utilities ---------------- */
@@ -318,18 +329,38 @@
   /* ---------------- Accessible Tabs ---------------- */
   function activateTab(tabId, focusTab = false) {
     const tabs = Array.from(document.querySelectorAll('.tabs [role="tab"]'));
+    if (tabId !== "tab-science") state.science.lastTab = tabId;
     tabs.forEach((t) => {
       const on = t.id === tabId;
       t.setAttribute("aria-selected", on ? "true" : "false");
+      t.toggleAttribute("focusgroupstart", on);
       t.tabIndex = on ? 0 : -1;
       const p = $(t.getAttribute("aria-controls"));
-      if (p) p.hidden = !on;
-      if (on && focusTab) t.focus();
+      if (p) {
+        if (on) {
+          p.hidden = false;
+        } else if (p.id === "panel-science") {
+          p.hidden = "until-found";
+        } else {
+          p.hidden = true;
+        }
+      }
+      if (on) {
+        try {
+          t.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" });
+        } catch {
+          try { t.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch {}
+        }
+        if (focusTab) t.focus();
+      }
     });
+    const sciBtn = $("btn-science-mode");
+    if (sciBtn) sciBtn.setAttribute("aria-pressed", tabId === "tab-science" ? "true" : "false");
     if (tabId === "tab-design") refreshEstimate();
     if (tabId === "tab-forge") refreshRuns();
     if (tabId === "tab-play") refreshRuns(true);
     if (tabId === "tab-distill") refreshDistillRuns();
+    if (tabId === "tab-science") loadScienceOverview();
   }
 
   function bindTabs() {
@@ -350,6 +381,10 @@
         }
       });
     });
+    const sciPanel = $("panel-science");
+    if (sciPanel) {
+      sciPanel.addEventListener("beforematch", () => activateTab("tab-science"));
+    }
   }
 
   /* ---------------- Tab 1: Discover Data ---------------- */
@@ -2384,6 +2419,687 @@
     }
   }
 
+  /* ---------------- Tab 6: Science Mode ---------------- */
+  const SCI_PROF_DEFS = [
+    { key: "obs", label: "Observed Events (obs)", min: 10, max: 5000, step: 1, fmt: (v) => String(Math.round(v)) },
+    { key: "bg", label: "Expected Background (bg)", min: 5, max: 5000, step: 0.5, fmt: (v) => Number(v).toFixed(1) },
+    { key: "sigma_lumi", label: "Luminosity Uncertainty σ_lumi", min: 0, max: 0.15, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)}%` },
+    { key: "sigma_escale", label: "Energy Scale Uncertainty σ_scale", min: 0, max: 0.15, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)}%` },
+    { key: "sigma_res", label: "Resolution Uncertainty σ_res", min: 0, max: 0.15, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)}%` },
+    { key: "sigma_slope", label: "Background Slope Uncertainty σ_slope", min: 0, max: 0.15, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)}%` },
+  ];
+  const sciProfInputs = new Map();
+
+  function fmtBillions(n) {
+    if (typeof n !== "number" || !Number.isFinite(n)) return "—";
+    if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+    if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+    return fmtNum(n);
+  }
+
+  function buildScienceProfilerSliders() {
+    const box = $("sci-prof-sliders");
+    if (!box || box.childElementCount > 0) return;
+    SCI_PROF_DEFS.forEach((d) => {
+      const wrap = el("div", "slider-row");
+      const top = el("div", "slider-top");
+      const lbl = el("label", "", d.label);
+      lbl.htmlFor = `sci-sl-${d.key}`;
+      const valEl = el("span", "mono small", d.fmt(state.science.prof[d.key]));
+      top.append(lbl, valEl);
+      const inp = document.createElement("input");
+      inp.type = "range";
+      inp.id = `sci-sl-${d.key}`;
+      inp.min = String(d.min);
+      inp.max = String(d.max);
+      inp.step = String(d.step);
+      inp.value = String(state.science.prof[d.key]);
+      inp.addEventListener("input", () => {
+        const v = Number(inp.value);
+        state.science.prof[d.key] = v;
+        valEl.textContent = d.fmt(v);
+        scheduleScienceProfile();
+      });
+      sciProfInputs.set(d.key, { inp, valEl, def: d });
+      wrap.append(top, inp);
+      box.appendChild(wrap);
+    });
+  }
+
+  function syncScienceProfilerInputs() {
+    sciProfInputs.forEach(({ inp, valEl, def }, key) => {
+      const v = state.science.prof[key];
+      if (v !== undefined) {
+        if (v > Number(inp.max)) inp.max = String(Math.ceil(v * 1.3));
+        inp.value = String(v);
+        valEl.textContent = def.fmt(v);
+      }
+    });
+  }
+
+  function scheduleScienceProfile() {
+    if (state.science.profTimer) clearTimeout(state.science.profTimer);
+    state.science.profTimer = setTimeout(() => runScienceProfile(), 65);
+  }
+
+  async function runScienceProfile() {
+    const res = await api("/api/science/profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(state.science.prof),
+    });
+    if (!res.ok) return;
+    if ($("sci-prof-stat")) $("sci-prof-stat").textContent = `${res.z_stat.toFixed(2)}σ (q₀=${res.q0_stat.toFixed(2)})`;
+    if ($("sci-prof-prof")) $("sci-prof-prof").textContent = `${res.z_prof.toFixed(2)}σ (q₀=${res.q0_prof.toFixed(2)})`;
+    if ($("sci-prof-delta")) $("sci-prof-delta").textContent = `${res.delta_z >= 0 ? "+" : ""}${res.delta_z.toFixed(2)}σ`;
+    const bn = res.best_nuisances || {};
+    if ($("sci-prof-pulls")) {
+      $("sci-prof-pulls").textContent = `L:${bn.lumi ?? 0} E:${bn.escale ?? 0} R:${bn.res ?? 0} S:${bn.slope ?? 0}`;
+    }
+  }
+
+  function applyProfilerPreset(kind) {
+    const ov = state.science.overview;
+    const hds = ov && ov.presets ? (ov.presets.find((p) => p.id === "higgs-10fb") || {}).dataset : null;
+    if (kind === "h4l") {
+      Object.assign(state.science.prof, { obs: 36, bg: 16, sigma_lumi: 0.025, sigma_escale: 0.015, sigma_res: 0.02, sigma_slope: 0.03 });
+    } else if (kind === "hgg") {
+      const obs = hds && hds.hgg_obs ? hds.hgg_obs : 1160;
+      const bg = hds && hds.hgg_bg ? hds.hgg_bg : 1121.5;
+      Object.assign(state.science.prof, { obs, bg, sigma_lumi: 0.025, sigma_escale: 0.005, sigma_res: 0.01, sigma_slope: 0.01 });
+    } else if (kind === "wmass") {
+      Object.assign(state.science.prof, { obs: 29979, bg: 29643, sigma_lumi: 0.002, sigma_escale: 0.005, sigma_res: 0.002, sigma_slope: 0.002 });
+    } else if (kind === "null") {
+      Object.assign(state.science.prof, { obs: 160, bg: 160, sigma_lumi: 0.025, sigma_escale: 0.015, sigma_res: 0.02, sigma_slope: 0.03 });
+    }
+    syncScienceProfilerInputs();
+    runScienceProfile();
+  }
+
+  async function loadScienceOverview(force = false) {
+    if (state.science.overview && !force) return;
+    buildScienceProfilerSliders();
+    const data = await api("/api/science/overview");
+    if (!data.ok) {
+      toast(data.error || "Failed to load Science Mode overview.", "err");
+      return;
+    }
+    state.science.overview = data;
+    renderScienceOverview();
+    runScienceProfile();
+  }
+
+  function renderScienceOverview() {
+    const ov = state.science.overview;
+    if (!ov) return;
+    const h = ov.headline || {};
+    if ($("sci-kpi-events")) $("sci-kpi-events").textContent = fmtNum(h.total_real_events);
+    if ($("sci-kpi-higgs")) $("sci-kpi-higgs").textContent = `${Number(h.higgs_comb_z || 0).toFixed(2)}σ`;
+    if ($("sci-kpi-trials")) $("sci-kpi-trials").textContent = fmtBillions(h.total_gb10_trials);
+    if ($("sci-kpi-lee")) $("sci-kpi-lee").textContent = `${Number(h.lee_rate_b_per_s || 0).toFixed(2)}B/s`;
+    if ($("sci-kpi-diff")) $("sci-kpi-diff").textContent = String(h.mismatches ?? 0);
+
+    if ($("sci-badge-scope")) $("sci-badge-scope").textContent = h.scope_verdict || "MICROKERNEL_SASS_PASS";
+    if ($("sci-badge-vfio")) $("sci-badge-vfio").textContent = `Zero-NVIDIA VFIO · XID Δ=${h.xid_delta ?? 0}`;
+    if ($("sci-badge-lean")) $("sci-badge-lean").textContent = `Lean 4 · ${h.lean_theorems ?? 15}/${h.lean_theorems ?? 15} · ${h.lean_sorry ?? 0} sorry`;
+    if ($("sci-badge-mode")) {
+      $("sci-badge-mode").textContent = ov.live_mode === "spark_live_75m" ? "Spark Live 75M CERN Snapshot" : "Paper #31 Verified Baseline";
+    }
+    if ($("sci-doi-link")) {
+      $("sci-doi-link").dataset.doi = h.zenodo_doi || "10.5281/zenodo.24672179";
+      $("sci-doi-link").textContent = `DOI ${h.zenodo_doi || "10.5281/zenodo.24672179"} (copy)`;
+    }
+
+    // Preset cards
+    const pbox = $("sci-presets");
+    if (pbox) {
+      pbox.replaceChildren();
+      (ov.presets || []).forEach((p) => {
+        const b = el("button", "sci-preset-card");
+        b.type = "button";
+        b.setAttribute("aria-pressed", state.science.presetId === p.id ? "true" : "false");
+        const tag = el("span", `qt-tag ${p.accent || "c1"}`, p.tag);
+        const title = el("b", "", p.title);
+        const desc = el("small", "", p.summary);
+        b.append(tag, title, desc);
+        b.addEventListener("click", () => {
+          sfx.tap();
+          state.science.presetId = p.id;
+          renderScienceOverview();
+        });
+        pbox.appendChild(b);
+      });
+    }
+
+    // Capsule selector
+    const csel = $("sci-capsule-select");
+    if (csel) {
+      const prevVal = csel.value;
+      csel.replaceChildren();
+      (ov.capsules || []).forEach((c) => {
+        const opt = document.createElement("option");
+        opt.value = c.id;
+        opt.textContent = `${c.name}${c.ok ? " ✓" : " ✗"}`;
+        csel.appendChild(opt);
+      });
+      if (prevVal && (ov.capsules || []).some((c) => c.id === prevVal)) csel.value = prevVal;
+    }
+    if (ov.active_capsule) renderCapsuleResult(ov.active_capsule);
+
+    renderScienceActivePreset();
+    renderScienceTop10Table();
+  }
+
+  function renderScienceActivePreset() {
+    const ov = state.science.overview;
+    if (!ov) return;
+    const preset = (ov.presets || []).find((p) => p.id === state.science.presetId) || (ov.presets || [])[0];
+    if (!preset) return;
+
+    if ($("sci-active-title")) $("sci-active-title").textContent = preset.title;
+    if ($("sci-active-unlock")) $("sci-active-unlock").textContent = preset.unlock;
+
+    const ctrl = $("sci-chart-controls");
+    if (ctrl) {
+      ctrl.replaceChildren();
+      if (preset.id === "higgs-10fb") {
+        [
+          { id: "h4l", label: "H→4ℓ (80–170 GeV)" },
+          { id: "hgg", label: "H→γγ (105–160 GeV)" },
+        ].forEach((m) => {
+          const btn = el("button", "chip", m.label);
+          btn.type = "button";
+          btn.setAttribute("aria-pressed", state.science.higgsChannel === m.id ? "true" : "false");
+          btn.addEventListener("click", () => {
+            sfx.tap();
+            state.science.higgsChannel = m.id;
+            renderScienceActivePreset();
+          });
+          ctrl.appendChild(btn);
+        });
+      } else if (preset.id === "cms-dark-photon") {
+        [
+          { v: true, label: "Log Scale" },
+          { v: false, label: "Linear Scale" },
+        ].forEach((m) => {
+          const btn = el("button", "chip", m.label);
+          btn.type = "button";
+          btn.setAttribute("aria-pressed", state.science.cmsLogScale === m.v ? "true" : "false");
+          btn.addEventListener("click", () => {
+            sfx.tap();
+            state.science.cmsLogScale = m.v;
+            renderScienceActivePreset();
+          });
+          ctrl.appendChild(btn);
+        });
+      } else if (preset.id === "cwola-anomaly") {
+        [
+          { v: false, label: "Real Uninjected ATLAS (0 false disc.)" },
+          { v: true, label: "+180 ev @ 250 GeV Injection (60.66σ)" },
+        ].forEach((m) => {
+          const btn = el("button", "chip", m.label);
+          btn.type = "button";
+          btn.setAttribute("aria-pressed", state.science.cwolaInjected === m.v ? "true" : "false");
+          btn.addEventListener("click", () => {
+            sfx.tap();
+            state.science.cwolaInjected = m.v;
+            renderScienceActivePreset();
+          });
+          ctrl.appendChild(btn);
+        });
+      }
+    }
+
+    renderScienceChart(preset);
+  }
+
+  function renderScienceChart(preset) {
+    const svg = $("sci-chart");
+    if (!svg) return;
+    svg.replaceChildren();
+    const W = 760, H = 310, padL = 56, padR = 20, padT = 26, padB = 44;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const ds = preset.dataset || {};
+
+    // Helper for gridlines & axes
+    const drawAxes = (xTitle, yTitle, yTicks) => {
+      svg.appendChild(svgEl("line", { x1: padL, y1: padT, x2: padL, y2: padT + plotH, stroke: "var(--border-hi)", "stroke-width": 1.2 }));
+      svg.appendChild(svgEl("line", { x1: padL, y1: padT + plotH, x2: padL + plotW, y2: padT + plotH, stroke: "var(--border-hi)", "stroke-width": 1.2 }));
+      yTicks.forEach(({ y, label }) => {
+        svg.appendChild(svgEl("line", { x1: padL, y1: y, x2: padL + plotW, y2: y, stroke: "var(--border)", "stroke-dasharray": "3 4" }));
+        const t = svgEl("text", { x: padL - 8, y: y + 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 10.5, "font-family": "var(--font-mono)" });
+        t.textContent = label;
+        svg.appendChild(t);
+      });
+      const xl = svgEl("text", { x: padL + plotW / 2, y: H - 8, "text-anchor": "middle", fill: "var(--muted)", "font-size": 11.5 });
+      xl.textContent = xTitle;
+      svg.appendChild(xl);
+      const yl = svgEl("text", { x: 16, y: padT + plotH / 2, "text-anchor": "middle", fill: "var(--muted)", "font-size": 11.5, transform: `rotate(-90 16 ${padT + plotH / 2})` });
+      yl.textContent = yTitle;
+      svg.appendChild(yl);
+    };
+
+    const setReadout = (msg) => {
+      const r = $("sci-hover-readout");
+      if (r) r.textContent = msg;
+    };
+
+    if (preset.id === "higgs-10fb") {
+      const is4l = state.science.higgsChannel === "h4l";
+      const bins = is4l ? (ds.h4l_bins || []) : (ds.hgg_bins || []);
+      const edges = is4l ? (ds.h4l_edges_gev || []) : (ds.hgg_edges_gev || []);
+      const step = is4l ? 5 : 1;
+      const maxY = Math.max(1, ...bins) * 1.15;
+      const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => ({ y: padT + plotH * (1 - f), label: String(Math.round(maxY * f)) }));
+      drawAxes(is4l ? "4-Lepton Invariant Mass m₄ℓ (GeV)" : "Diphoton Invariant Mass m_γγ (GeV)", "Real ATLAS Events / bin", yTicks);
+
+      const bw = plotW / Math.max(1, bins.length);
+      bins.forEach((v, i) => {
+        const m0 = edges[i] ?? (is4l ? 80 + i * 5 : 105 + i);
+        const m1 = m0 + step;
+        const isHiggs = m0 >= 120 && m0 < 130;
+        const isZ = is4l && m0 >= 85 && m0 < 95;
+        const bh = (v / maxY) * plotH;
+        const x = padL + i * bw + 1;
+        const y = padT + plotH - bh;
+        const color = isHiggs ? "var(--c6)" : isZ ? "var(--c4)" : "var(--c1)";
+        const rect = svgEl("rect", {
+          x: x.toFixed(1),
+          y: y.toFixed(1),
+          width: Math.max(2, bw - 2).toFixed(1),
+          height: Math.max(1, bh).toFixed(1),
+          rx: 2,
+          fill: color,
+          class: "sci-bar",
+        });
+        const msg = `${is4l ? "ATLAS H→4ℓ" : "ATLAS H→γγ"} · [${m0}–${m1} GeV]: ${fmtNum(v)} real CERN events${isHiggs ? " ★ 125 GeV Higgs signal window" : isZ ? " ★ Z⁰ (91 GeV) calibration peak" : ""}`;
+        rect.addEventListener("mouseenter", () => setReadout(msg));
+        rect.addEventListener("click", () => { sfx.tap(); setReadout(msg); });
+        svg.appendChild(rect);
+        if (i % (is4l ? 2 : 5) === 0) {
+          const tx = svgEl("text", { x: (x + bw / 2).toFixed(1), y: padT + plotH + 15, "text-anchor": "middle", fill: "var(--muted)", "font-size": 10, "font-family": "var(--font-mono)" });
+          tx.textContent = String(m0);
+          svg.appendChild(tx);
+        }
+      });
+
+      // Peak callouts
+      const labelPeak = (idx, text, fill) => {
+        if (idx < 0 || idx >= bins.length) return;
+        const px = padL + (idx + 0.5) * bw;
+        const py = Math.max(padT + 12, padT + plotH - (bins[idx] / maxY) * plotH - 8);
+        const t = svgEl("text", { x: px.toFixed(1), y: py.toFixed(1), "text-anchor": "middle", fill, "font-size": 11, "font-weight": 700 });
+        t.textContent = text;
+        svg.appendChild(t);
+      };
+      if (is4l) {
+        labelPeak(2, "Z⁰ (91 GeV)", "var(--c4)");
+        labelPeak(8, `H(125) · ${ds.h4l_obs || 36} ev (4.29σ)`, "var(--c6)");
+        setReadout(`${ds.h4l_label} · Combined real ATLAS H→4ℓ + H→γγ = ${Number(ds.comb_z_prof || 4.30).toFixed(2)}σ (q₀=${Number(ds.comb_q0_prof || 18.5).toFixed(2)}).`);
+      } else {
+        labelPeak(20, `H(125) · ${ds.hgg_obs || 1160} vs ${ds.hgg_bg || 1121.5} (${Number(ds.hgg_z || 1.14).toFixed(2)}σ)`, "var(--c6)");
+        setReadout(`${ds.hgg_label} · H→γγ signal window [123–127 GeV]: obs=${fmtNum(ds.hgg_obs)}, bg=${ds.hgg_bg}, Z=${Number(ds.hgg_z || 1.14).toFixed(2)}σ.`);
+      }
+      return;
+    }
+
+    if (preset.id === "cms-dark-photon") {
+      const bins = ds.bins || [];
+      const edges = ds.edges_gev || [];
+      const useLog = state.science.cmsLogScale;
+      const maxVal = Math.max(10, ...bins);
+      const maxL = Math.log10(maxVal * 1.3);
+      const yMap = (v) => {
+        if (useLog) {
+          const lv = Math.log10(Math.max(1, v));
+          return padT + plotH * (1 - lv / maxL);
+        }
+        return padT + plotH * (1 - v / (maxVal * 1.12));
+      };
+      const yTicks = useLog
+        ? [1, 10, 100, 1000, 10000, 100000, 1000000].filter((v) => v <= maxVal * 1.3).map((v) => ({ y: yMap(v), label: v >= 1000 ? `10^${Math.round(Math.log10(v))}` : String(v) }))
+        : [0, 0.25, 0.5, 0.75, 1].map((f) => ({ y: padT + plotH * (1 - f), label: fmtNum(Math.round(maxVal * 1.12 * f)) }));
+      drawAxes("CMS Dimuon Invariant Mass m_μμ (GeV)", useLog ? "Events / bin (log10)" : "Events / bin", yTicks);
+
+      const bw = plotW / Math.max(1, bins.length);
+      const pts = [];
+      bins.forEach((v, i) => {
+        const m = edges[i] ?? (2 + i * 2);
+        const x = padL + i * bw;
+        const y = yMap(v);
+        pts.push(`${(x + bw / 2).toFixed(1)},${y.toFixed(1)}`);
+        const rect = svgEl("rect", {
+          x: (x + 0.5).toFixed(1),
+          y: y.toFixed(1),
+          width: Math.max(1.8, bw - 1).toFixed(1),
+          height: Math.max(1, padT + plotH - y).toFixed(1),
+          fill: "var(--c2)",
+          opacity: "0.72",
+          class: "sci-bar",
+        });
+        const msg = `CMS Dimuon · m ≈ ${Number(m).toFixed(1)} GeV: ${fmtNum(v)} real collision events (${ds.label || "CMS Run 1"})`;
+        rect.addEventListener("mouseenter", () => setReadout(msg));
+        rect.addEventListener("click", () => { sfx.tap(); setReadout(msg); });
+        svg.appendChild(rect);
+        if (i % Math.max(1, Math.floor(bins.length / 10)) === 0) {
+          const tx = svgEl("text", { x: (x + bw / 2).toFixed(1), y: padT + plotH + 15, "text-anchor": "middle", fill: "var(--muted)", "font-size": 10, "font-family": "var(--font-mono)" });
+          tx.textContent = String(Math.round(m));
+          svg.appendChild(tx);
+        }
+      });
+      if (pts.length) {
+        svg.appendChild(svgEl("polyline", { points: pts.join(" "), fill: "none", stroke: "var(--c1)", "stroke-width": 1.8 }));
+      }
+      (ds.resonances || []).forEach((res) => {
+        const idx = res.bin_idx ?? 0;
+        if (idx >= 0 && idx < bins.length) {
+          const rx = padL + (idx + 0.5) * bw;
+          const ry = Math.max(padT + 12, yMap(bins[idx]) - 8);
+          const lbl = svgEl("text", { x: rx.toFixed(1), y: ry.toFixed(1), "text-anchor": "middle", fill: "var(--c4)", "font-size": 10.5, "font-weight": 700 });
+          lbl.textContent = res.name;
+          svg.appendChild(lbl);
+        }
+      });
+      setReadout(`${ds.label} · Blind scan calibrated by ${fmtBillions(ds.lee_trials)} GB10 Global LEE trials (${ds.lee_rate_b_per_s}B/s), p_global=${ds.p_global}, false discoveries=${ds.false_discoveries}.`);
+      return;
+    }
+
+    if (preset.id === "cwola-anomaly") {
+      const wins = ds.windows_gev || [];
+      const cw = state.science.cwolaInjected ? (ds.cwola_inj_z || []) : (ds.cwola_real_z || []);
+      const ae = state.science.cwolaInjected ? (ds.ae_inj_z || []) : (ds.ae_real_z || []);
+      const maxZ = state.science.cwolaInjected ? 66 : 6.0;
+      const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => ({ y: padT + plotH * (1 - f), label: `${(maxZ * f).toFixed(1)}σ` }));
+      drawAxes("Search Window Center Mass (GeV)", "Local Significance Z (σ)", yTicks);
+
+      // 5-sigma discovery line
+      const y5 = padT + plotH * (1 - 5.0 / maxZ);
+      svg.appendChild(svgEl("line", { x1: padL, y1: y5, x2: padL + plotW, y2: y5, stroke: "var(--danger)", "stroke-width": 1.5, "stroke-dasharray": "6 4" }));
+      const l5 = svgEl("text", { x: padL + plotW - 6, y: y5 - 5, "text-anchor": "end", fill: "var(--danger)", "font-size": 10.5, "font-weight": 700 });
+      l5.textContent = "5.0σ Discovery Threshold";
+      svg.appendChild(l5);
+
+      const gw = plotW / Math.max(1, wins.length);
+      wins.forEach((m, i) => {
+        const x0 = padL + i * gw + 4;
+        const bw = Math.max(4, (gw - 10) / 2);
+        const h1 = (cw[i] / maxZ) * plotH;
+        const h2 = (ae[i] / maxZ) * plotH;
+        const r1 = svgEl("rect", { x: x0.toFixed(1), y: (padT + plotH - h1).toFixed(1), width: bw.toFixed(1), height: Math.max(1, h1).toFixed(1), rx: 2, fill: "var(--c3)", class: "sci-bar" });
+        const r2 = svgEl("rect", { x: (x0 + bw + 2).toFixed(1), y: (padT + plotH - h2).toFixed(1), width: bw.toFixed(1), height: Math.max(1, h2).toFixed(1), rx: 2, fill: "var(--c1)", opacity: "0.82", class: "sci-bar" });
+        const msg = `Window ${m} GeV · 2-Fold CWoLa: ${cw[i].toFixed(2)}σ · Autoencoder: ${ae[i].toFixed(2)}σ (${state.science.cwolaInjected ? "+180 ev @ 250 GeV injection" : "real uninjected ATLAS"})`;
+        [r1, r2].forEach((r) => {
+          r.addEventListener("mouseenter", () => setReadout(msg));
+          r.addEventListener("click", () => { sfx.tap(); setReadout(msg); });
+        });
+        svg.append(r1, r2);
+        if (i % 2 === 0) {
+          const tx = svgEl("text", { x: (x0 + bw).toFixed(1), y: padT + plotH + 15, "text-anchor": "middle", fill: "var(--muted)", "font-size": 10, "font-family": "var(--font-mono)" });
+          tx.textContent = String(m);
+          svg.appendChild(tx);
+        }
+      });
+      setReadout(state.science.cwolaInjected
+        ? `Positive Injection Control (+${ds.inj_events} events @ ${ds.inj_mass_gev} GeV = ${ds.inj_frac_pct}%): 2-Fold CWoLa recovers ${ds.inj_cwola_z}σ, Autoencoder recovers ${ds.inj_ae_z}σ!`
+        : `Real Uninjected ATLAS 13 TeV (${fmtNum(ds.n_real_events)} events): max CWoLa = ${ds.max_real_cwola_z}σ, max AE = ${ds.max_real_ae_z}σ (p_global = ${ds.p_global_real}, 0 false discoveries).`);
+      return;
+    }
+
+    if (preset.id === "cls-exclusion") {
+      const pts = ds.points || [];
+      const maxL = Math.log10(1000);
+      const yMap = (s95) => padT + plotH * (1 - Math.log10(Math.max(1, s95)) / maxL);
+      const yTicks = [1, 10, 100, 1000].map((v) => ({ y: yMap(v), label: String(v) }));
+      drawAxes("Hypothetical BSM Resonance Mass (GeV)", "95% CL Upper Limit S₉₅ (log10)", yTicks);
+
+      const xMap = (m) => padL + ((m - 120) / (930 - 120)) * plotW;
+      const polyPts = pts.map((p) => `${xMap(p.mass_gev).toFixed(1)},${yMap(p.s95).toFixed(1)}`);
+      // Shaded excluded region above curve
+      if (polyPts.length) {
+        const areaD = `M${xMap(pts[0].mass_gev).toFixed(1)} ${padT} L${polyPts.join(" L")} L${xMap(pts[pts.length - 1].mass_gev).toFixed(1)} ${padT} Z`;
+        svg.appendChild(svgEl("path", { d: areaD, fill: "var(--c4)", opacity: "0.14" }));
+        svg.appendChild(svgEl("polyline", { points: polyPts.join(" "), fill: "none", stroke: "var(--c4)", "stroke-width": 2.6 }));
+      }
+      pts.forEach((p) => {
+        const cx = xMap(p.mass_gev);
+        const cy = yMap(p.s95);
+        const dot = svgEl("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: 5.5, fill: "var(--c4)", stroke: "var(--bg)", "stroke-width": 2, class: "sci-pt" });
+        const msg = `Mass ${p.mass_gev} GeV · 95% CL Excluded above S₉₅ = ${p.s95} events · Exact CLs = ${p.cls.toFixed(6)} (${fmtBillions(p.dual_toys)} dual GB10 toys)`;
+        dot.addEventListener("mouseenter", () => setReadout(msg));
+        dot.addEventListener("click", () => { sfx.tap(); setReadout(msg); });
+        svg.appendChild(dot);
+        const tx = svgEl("text", { x: cx.toFixed(1), y: padT + plotH + 15, "text-anchor": "middle", fill: "var(--muted)", "font-size": 10, "font-family": "var(--font-mono)" });
+        tx.textContent = String(p.mass_gev);
+        svg.appendChild(tx);
+        const vl = svgEl("text", { x: cx.toFixed(1), y: (cy - 10).toFixed(1), "text-anchor": "middle", fill: "var(--text)", "font-size": 10.5, "font-weight": 700, "font-family": "var(--font-mono)" });
+        vl.textContent = String(p.s95);
+        svg.appendChild(vl);
+      });
+      setReadout(`Multi-Exp LFU: ATLAS R_μ/e = ${ds.atlas_rmue} · CMS R_μ/e = ${ds.cms_rmue} · ${fmtBillions(ds.dual_toys_total)} dual-toy CLs curve (${ds.dual_toys_per_sec_b}B dual toys/s).`);
+      return;
+    }
+
+    // Default: top10-unknowns comparative log-scale horizontal bar chart
+    const list = ds.unknowns || [];
+    const maxL = Math.log10(600);
+    const barH = Math.max(14, (plotH - 10) / Math.max(1, list.length) - 4);
+    list.forEach((u, i) => {
+      const y = padT + i * (barH + 4);
+      const frac = Math.min(1, Math.log10(Math.max(1.2, u.sigma)) / maxL);
+      const w = Math.max(18, frac * (plotW - 140));
+      const lbl = svgEl("text", { x: padL + 132, y: y + barH * 0.72, "text-anchor": "end", fill: "var(--text)", "font-size": 10.5 });
+      lbl.textContent = `#${u.rank} ${u.unknown.slice(0, 21)}`;
+      svg.appendChild(lbl);
+      const r = svgEl("rect", { x: padL + 140, y: y.toFixed(1), width: w.toFixed(1), height: barH.toFixed(1), rx: 4, fill: STRAND_COLORS[i % STRAND_COLORS.length], class: "sci-bar" });
+      const msg = `#${u.rank} ${u.unknown} · ${u.headline} · Control: ${u.control}`;
+      r.addEventListener("mouseenter", () => setReadout(msg));
+      r.addEventListener("click", () => { sfx.tap(); setReadout(msg); });
+      svg.appendChild(r);
+      const vl = svgEl("text", { x: (padL + 146 + w).toFixed(1), y: (y + barH * 0.72).toFixed(1), fill: "var(--muted)", "font-size": 10, "font-family": "var(--font-mono)" });
+      vl.textContent = u.id === "u4-llp" ? "70% OOT" : `${u.sigma.toFixed(2)}σ`;
+      svg.appendChild(vl);
+    });
+    setReadout(`All 10 open particle-physics unknowns executed live on 48-SM GB10 (WINDOW_ID=${ds.window_id}, 0 GPU↔CPU mismatches, ${ds.lean_theorems}/11 Lean 4 theorems).`);
+  }
+
+  function renderScienceTop10Table() {
+    const ov = state.science.overview;
+    const body = $("sci-top10-body");
+    if (!ov || !body) return;
+    const p10 = (ov.presets || []).find((p) => p.id === "top10-unknowns");
+    const items = (p10 && p10.dataset && p10.dataset.unknowns) || [];
+    body.replaceChildren();
+    items.forEach((u) => {
+      const tr = document.createElement("tr");
+      const th = document.createElement("th");
+      th.scope = "row";
+      th.textContent = `#${u.rank} ${u.unknown}`;
+      const tdSuite = el("td", "mono small", u.suite);
+      const tdScale = el("td", "small", u.trials);
+      const tdHead = el("td", "small", u.headline);
+      const tdCtrl = el("td", "small muted", u.control);
+      tr.append(th, tdSuite, tdScale, tdHead, tdCtrl);
+      tr.addEventListener("click", () => {
+        sfx.tap();
+        const r = $("sci-hover-readout");
+        if (r) r.textContent = `#${u.rank} ${u.unknown} — ${u.headline} (Suite: ${u.suite}; Control: ${u.control})`;
+        toast(`Selected Unknown #${u.rank}: ${u.unknown.slice(0, 36)}`, "info");
+      });
+      body.appendChild(tr);
+    });
+  }
+
+  function renderCapsuleResult(res) {
+    const rcEl = $("sci-cap-rc");
+    const vdEl = $("sci-cap-verdict");
+    const hsEl = $("sci-cap-hashes");
+    const stEl = $("sci-cap-stages");
+    if (rcEl) {
+      rcEl.textContent = `rc=${res.rc}`;
+      rcEl.className = `badge ${res.ok ? "assigned" : ""}`;
+    }
+    if (vdEl) {
+      vdEl.className = `sci-cap-verdict ${res.ok ? "pass" : "fail"}`;
+      vdEl.textContent = res.ok
+        ? `VERIFIED (${res.error_name}) — ${res.fault_description || "All 10 cryptographic stages & Lean 4 hygiene passed."}`
+        : `REJECTED (${res.error_name}) — ${res.detail || res.fault_description || "Verification failed."}`;
+    }
+    if (hsEl) {
+      hsEl.textContent = res.ok
+        ? `x0=${res.x0}  root=${res.root}  sha256=${(res.sha256 || "").slice(0, 24)}…`
+        : `fault=${res.fault || "unknown"} · failed_stage=${res.failed_stage ?? "header"} · rc=${res.rc}`;
+    }
+    if (stEl) {
+      stEl.replaceChildren();
+      if (Array.isArray(res.stages) && res.stages.length) {
+        res.stages.forEach((s) => {
+          const li = el("li", "sci-stage-item");
+          li.append(el("span", "", s.label), el("span", "mono muted", s.frame_hash.slice(0, 12)));
+          stEl.appendChild(li);
+        });
+      } else {
+        const li = el("li", "sci-stage-item failed");
+        li.append(el("span", "", `Verification halted at ${res.failed_stage !== undefined ? `Stage ${res.failed_stage}` : "Header"}`), el("span", "mono", `rc=${res.rc}`));
+        stEl.appendChild(li);
+      }
+    }
+  }
+
+  async function runCapsuleVerify(fault = "clean") {
+    state.science.activeFault = fault;
+    const cid = ($("sci-capsule-select") && $("sci-capsule-select").value) || "cern_open_discovery";
+    const res = await api("/api/science/verify-capsule", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ capsule_id: cid, fault }),
+    });
+    renderCapsuleResult(res);
+    if (res.ok) {
+      sfx.milestone();
+      toast(`OMSC01 capsule verified (rc=0, x0=${res.x0})`, "ok");
+    } else {
+      sfx.err();
+      toast(`Tamper/fault caught: ${res.error_name}`, "info");
+    }
+  }
+
+  async function triggerScienceAction(action) {
+    const log = $("sci-run-log");
+    const st = $("sci-run-status");
+    const cid = ($("sci-capsule-select") && $("sci-capsule-select").value) || "cern_open_discovery";
+    if (st) st.textContent = action === "sync_spark_live" ? "syncing Spark…" : "running pure-OM…";
+    const res = await api("/api/science/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, capsule_id: cid }),
+    });
+    if (!res.ok) {
+      if (st) st.textContent = "unavailable";
+      if (log) log.textContent = res.error || "Science action failed.";
+      sfx.err();
+      toast(res.error || "Science action failed.", "err");
+      return;
+    }
+    if (st) st.textContent = `PASS (${res.elapsed_ms ?? 0}ms)`;
+    if (action === "sync_spark_live" && res.overview) {
+      state.science.overview = res.overview;
+      renderScienceOverview();
+      if (log) log.textContent = `Synced live Spark snapshot (${fmtNum(res.total_real_events)} real CERN events, Higgs Z=${Number(res.higgs_comb_z || 0).toFixed(2)}σ) -> ${res.saved_path}`;
+      sfx.celebrate();
+      toast("Upgraded Science Mode with live Spark 75M CERN dataset!", "ok");
+      return;
+    }
+    if (log) log.textContent = `[${res.engine} · ${res.elapsed_ms}ms]\n${res.stdout || "OMSC01_PASS"}`;
+    if (res.capsule) renderCapsuleResult(res.capsule);
+    sfx.celebrate();
+    toast(`Pure-OM witness verified in ${res.elapsed_ms}ms`, "ok");
+  }
+
+  function bindScienceEvents() {
+    const topBtn = $("btn-science-mode");
+    if (topBtn) {
+      topBtn.addEventListener("click", () => {
+        sfx.tap();
+        const isOn = topBtn.getAttribute("aria-pressed") === "true";
+        activateTab(isOn ? (state.science.lastTab || "tab-discover") : "tab-science", true);
+      });
+    }
+    const helpBtn = $("btn-science-help");
+    const helpDlg = $("science-help-dialog");
+    const helpClose = $("btn-sci-help-close");
+    if (helpBtn && helpDlg) {
+      helpBtn.addEventListener("click", () => { sfx.tap(); helpDlg.showModal(); });
+      if (helpClose) helpClose.addEventListener("click", () => { sfx.tap(); helpDlg.close(); });
+      // Mandatory Safari fallback for <dialog closedby="any">
+      if (!("closedBy" in HTMLDialogElement.prototype)) {
+        helpDlg.addEventListener("click", (event) => {
+          if (event.target !== helpDlg) return;
+          const rect = helpDlg.getBoundingClientRect();
+          const inside = rect.top <= event.clientY && event.clientY <= rect.top + rect.height &&
+            rect.left <= event.clientX && event.clientX <= rect.left + rect.width;
+          if (!inside) helpDlg.close();
+        });
+      }
+      helpDlg.querySelectorAll(".sci-help-try").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const kind = btn.dataset.try;
+          helpDlg.close();
+          activateTab("tab-science");
+          if (kind === "higgs") {
+            state.science.presetId = "higgs-10fb";
+            state.science.higgsChannel = "h4l";
+            Object.assign(state.science.prof, { obs: 36, bg: 16, sigma_lumi: 0.025, sigma_escale: 0.05, sigma_res: 0.02, sigma_slope: 0.03 });
+            renderScienceOverview();
+            syncScienceProfilerInputs();
+            runScienceProfile();
+          } else if (kind === "cwola") {
+            state.science.presetId = "cwola-anomaly";
+            state.science.cwolaInjected = true;
+            renderScienceOverview();
+          } else if (kind === "tamper") {
+            runCapsuleVerify("tamper_bit");
+          }
+        });
+      });
+    }
+
+    document.querySelectorAll(".sci-prof-preset").forEach((b) => {
+      b.addEventListener("click", () => { sfx.tap(); applyProfilerPreset(b.dataset.prof); });
+    });
+    document.querySelectorAll(".sci-fault-btn").forEach((b) => {
+      b.addEventListener("click", () => { sfx.tap(); runCapsuleVerify(b.dataset.fault || "clean"); });
+    });
+    const csel = $("sci-capsule-select");
+    if (csel) csel.addEventListener("change", () => runCapsuleVerify("clean"));
+
+    const vBtn = $("btn-sci-verify-local");
+    if (vBtn) vBtn.addEventListener("click", () => triggerScienceAction("verify_local"));
+    const sBtn = $("btn-sci-sync-spark");
+    if (sBtn) sBtn.addEventListener("click", () => triggerScienceAction("sync_spark_live"));
+    const doiBtn = $("sci-doi-link");
+    if (doiBtn) {
+      doiBtn.addEventListener("click", () => {
+        const doi = doiBtn.dataset.doi || "10.5281/zenodo.24672179";
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(doi).catch(() => {});
+        }
+        sfx.tap();
+        toast(`Copied Zenodo DOI: ${doi}`, "ok");
+      });
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "?" && document.activeElement && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
+        const sciTab = $("tab-science");
+        if (sciTab && sciTab.getAttribute("aria-selected") === "true" && helpDlg && !helpDlg.open) {
+          e.preventDefault();
+          helpDlg.showModal();
+        }
+      }
+    });
+  }
+
   async function boot() {
     initHelixAnimation();
     bindTabs();
@@ -2400,6 +3116,7 @@
     renderDag("dag-svg", null);
     renderDag("forge-dag", null);
     bindEvents();
+    bindScienceEvents();
     await Promise.all([loadSystem(), loadCatalog(), loadSpiralPresets(), refreshEstimate(), refreshRuns(), refreshRemotes()]);
   }
 

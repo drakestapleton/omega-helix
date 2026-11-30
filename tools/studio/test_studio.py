@@ -1166,6 +1166,119 @@ class StudioTestCase(unittest.TestCase):
         idx_html = (STUDIO_DIR / "ui" / "index.html").read_text(encoding="utf-8")
         self.assertNotIn('id="f-rev"', idx_html)
 
+    def test_science_mode_api_capsule_tamper_and_profiler(self) -> None:
+        import science as studio_science
+
+        # 1. Exact 4D CCGV nuisance profiler + null control
+        p_h4l = studio_science.profile_likelihood_4d(obs=36.0, bg=16.0)
+        self.assertTrue(p_h4l["ok"])
+        self.assertGreater(p_h4l["z_stat"], 4.2)
+        self.assertLess(p_h4l["z_prof"], p_h4l["z_stat"])
+        self.assertGreater(p_h4l["z_prof"], 3.9)
+        p_null = studio_science.profile_likelihood_4d(obs=160.0, bg=160.0)
+        self.assertEqual(p_null["q0_stat"], 0.0)
+        self.assertEqual(p_null["q0_prof"], 0.0)
+
+        # 2. Bit-exact 672-byte OMSC01 capsule verification + all 4 fault controls
+        clean = studio_science.verify_capsule_request("cern_open_discovery", "clean")
+        self.assertTrue(clean["ok"], clean)
+        self.assertEqual(clean["rc"], 0)
+        self.assertEqual(clean["x0"], "0x5f58f88441cd7d85")
+        self.assertEqual(clean["root"], "0x68444ca0b6d725bb")
+        self.assertEqual(len(clean["stages"]), 10)
+
+        tamper = studio_science.verify_capsule_request("cern_open_discovery", "tamper_bit")
+        self.assertFalse(tamper["ok"])
+        self.assertEqual(tamper["rc"], 61)
+
+        no_nc = studio_science.verify_capsule_request("cern_open_discovery", "drop_neg_ctrl")
+        self.assertFalse(no_nc["ok"])
+        self.assertEqual(no_nc["rc"], 63)
+
+        sorry = studio_science.verify_capsule_request("cern_open_discovery", "inject_sorry")
+        self.assertFalse(sorry["ok"])
+        self.assertEqual(sorry["rc"], 64)
+
+        unsealed = studio_science.verify_capsule_request("cern_open_discovery", "unsealed")
+        self.assertFalse(unsealed["ok"])
+        self.assertEqual(unsealed["rc"], 66)
+
+        # 3. Live HTTP server endpoints + UI markup check
+        with tempfile.TemporaryDirectory(prefix="helix-sci-studio-") as td:
+            srv = studio_server.create_server(host="127.0.0.1", port=0, workspace_dir=Path(td) / "runs-sci", bin_dir=self.bin_dir)
+            port = srv.server_address[1]
+            th = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
+            th.start()
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/science/overview", timeout=5.0) as resp:
+                    ov = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(ov["ok"])
+                self.assertEqual(len(ov["presets"]), 5)
+                self.assertGreaterEqual(ov["headline"]["total_real_events"], 1_609_254)
+                self.assertTrue(ov["active_capsule"]["ok"])
+
+                req_p = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/science/profile",
+                    data=json.dumps({"obs": 36, "bg": 16, "sigma_escale": 0.05}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_p, timeout=5.0) as resp:
+                    pr = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(pr["ok"])
+                self.assertLess(pr["z_prof"], pr["z_stat"])
+
+                req_c = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/science/verify-capsule",
+                    data=json.dumps({"capsule_id": "cern_open_discovery", "fault": "tamper_bit"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_c, timeout=5.0) as resp:
+                    cr = json.loads(resp.read().decode("utf-8"))
+                self.assertFalse(cr["ok"])
+                self.assertEqual(cr["rc"], 61)
+
+                # Reject path-traversal capsule_id fail-closed (400)
+                bad_c = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/science/verify-capsule",
+                    data=json.dumps({"capsule_id": "../../etc/passwd", "fault": "clean"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                try:
+                    urllib.request.urlopen(bad_c, timeout=5.0)
+                    self.fail("expected 400 for invalid capsule_id")
+                except urllib.error.HTTPError as e:
+                    try:
+                        self.assertEqual(e.code, 400)
+                    finally:
+                        e.close()
+
+                # Local pure-OM witness verification run
+                req_r = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/science/run",
+                    data=json.dumps({"action": "verify_local"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_r, timeout=25.0) as resp:
+                    rr = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(rr["ok"], rr)
+                self.assertIn("OMSC01_CERN_OPEN_DISCOVERY_PASS", rr["stdout"])
+
+                # UI includes Science Mode tab, dialog, and topbar button
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5.0) as resp:
+                    html = resp.read().decode("utf-8")
+                self.assertIn('id="tab-science"', html)
+                self.assertIn('id="panel-science"', html)
+                self.assertIn('id="science-help-dialog"', html)
+                self.assertIn('id="btn-science-mode"', html)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                th.join(timeout=3.0)
+
 
 if __name__ == "__main__":
     unittest.main()
