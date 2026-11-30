@@ -6,8 +6,13 @@ text nvdev "/dev/nvidia0"
 text nvuvm "/dev/nvidia-uvm"
 text agdev "/dev/aien-gpu"
 text agdrve "OLLM_DRIVER=aien"
+text vfdrve "OLLM_DRIVER=vfio"
+text vfkshm "/tmp/omega_vfio_kern.shm"
+text vfvram "/dev/shm/omega_vfio_vram.bin"
 global nvdrv uchar 1
 global agenv uchar 64
+global vfst ulong 6
+note vfst: 0=va_base, 1=cap, 2=file_off, 3=cur_off, 4=ksh_magic, 5=req_seq
 global nvfd int 4
 global nvobj uint 16
 global nvhdr uchar 32
@@ -376,6 +381,247 @@ end
 put nvbar 0 m
 put nvsched 0 1
 put nvstage 0 39
+ret true
+end
+fn vf_eq n long to bool
+if ne n long len vfdrve
+ret false
+end
+for j ulong len vfdrve
+if ne get agenv j get vfdrve j
+ret false
+end
+end
+ret true
+end
+fn vf_env to bool
+ec = ulong envcnt
+for i ulong ec bound 4096
+n = envread i agenv 0 64
+if vf_eq n
+ret true
+end
+end
+ret false
+end
+fn vf_present to bool
+r1 = fopen vfkshm 0 len vfkshm 2 0
+if lt r1 0
+ret false
+end
+c1 = fclose int r1
+r2 = fopen vfvram 0 len vfvram 2 0
+if lt r2 0
+ret false
+end
+c2 = fclose int r2
+ret true
+end
+fn vf_want to bool
+if vf_env
+ret true
+end
+r = fopen nvctl 0 len nvctl 524290 0
+if ge r 0
+c = fclose int r
+ret false
+end
+ret vf_present
+end
+fn vfrpc ksh long op ulong a0 ulong a1 ulong to bool
+cur = mapget ksh 8 8
+nxt = add cur 1
+r = mapset ksh 96 8 op
+r = mapset ksh 104 8 a0
+r = mapset ksh 112 8 a1
+r = mapset ksh 120 8 0
+r = mapset ksh 128 8 0
+cpufence
+r = mapset ksh 8 8 nxt
+cpufence
+t0 = monons
+done = ulong 0
+for p ulong 200000000
+if eq mapget ksh 16 8 nxt
+done = ulong 1
+break
+end
+if gt sub monons t0 long 5000000000
+break
+end
+cpurelax
+end
+if eq done 0
+put nverr 0 neg long 110
+ret false
+end
+st = mapget ksh 80 8
+if ne st 0
+put nverr 0 neg long st
+ret false
+end
+ret true
+end
+fn vffull to bool
+if ne get nvfault 0 0
+put nverr 0 neg long 5
+ret false
+end
+if ne get nvstate 0 0
+put nverr 0 neg long 16
+ret false
+end
+put nvstate 0 1
+put nvdrv 0 2
+for i ulong len nvfd
+put nvfd i neg int 1
+end
+for i ulong len nvobj
+put nvobj i 0
+end
+put nverr 0 0
+put nvstage 0 1
+kfd = fopen vfkshm 0 len vfkshm 2 0
+if lt kfd 0
+put nverr 0 kfd
+ret false
+end
+ksh = mapnew int kfd 0 2097152 3 1
+kc = fclose int kfd
+if le ksh 0
+put nverr 0 ksh
+ret false
+end
+if ne mapget ksh 0 8 5714301938159472177
+d = mapdrop ksh
+put nverr 0 neg long 22
+ret false
+end
+put nvbar 0 ksh
+if not vfrpc ksh 6 0 0
+ret false
+end
+va_base = mapget ksh 120 8
+cap = mapget ksh 128 8
+foff = mapget ksh 136 8
+shm_ok = mapget ksh 144 8
+if or eq shm_ok 0 or eq cap 0 eq va_base 0
+put nverr 0 neg long 19
+ret false
+end
+vfd = fopen vfvram 0 len vfvram 2 0
+if lt vfd 0
+put nverr 0 vfd
+ret false
+end
+put nvfd 0 int vfd
+put vfst 0 va_base
+put vfst 1 cap
+put vfst 2 foff
+put vfst 3 0
+put nvnext 0 va_base
+put nvreg 1 1
+put nvstage 0 17
+ret true
+end
+fn vfmrel slot ulong to bool
+f = get nvmflag slot
+if ne and f 2 0
+r = mapdrop get nvmmap slot
+if not nvos r 0
+put nvfault 0 1
+ret false
+end
+end
+put nvmflag slot 0
+put nvmobj slot 0
+put nvmmap slot 0
+put nvmaddr slot 0
+put nvmlen slot 0
+ret true
+end
+fn vfalloc_ex want ulong cached bool zero bool to long
+if or eq get nvreg 1 0 ne get nvfault 0 0
+put nverr 0 neg long 5
+ret neg long 1
+end
+if or eq want 0 gt want 68719476736
+put nverr 0 neg long 22
+ret neg long 1
+end
+size = mul div add want 4095 4096 4096
+slot = ulong 96
+for i ulong 96
+if and eq slot 96 eq get nvmflag i 0
+slot = i
+end
+end
+if eq slot 96
+put nverr 0 neg long 24
+ret neg long 1
+end
+cur = get vfst 3
+cap = get vfst 1
+if or gt cur cap gt size sub cap cur
+put nverr 0 neg long 12
+put nvfault 0 1
+ret neg long 1
+end
+va = add get vfst 0 cur
+foff = add get vfst 2 cur
+m = maphold va size
+if le m 0
+put nverr 0 m
+put nvfault 0 1
+ret neg long 1
+end
+r = mapbind m get nvfd 0 foff 3
+if ne r 0
+d = mapdrop m
+put nverr 0 r
+put nvfault 0 1
+ret neg long 1
+end
+put vfst 3 add cur size
+put nvnext 0 add va size
+put nvmobj slot 0
+put nvmlen slot size
+put nvmmap slot m
+put nvmaddr slot va
+put nvmflag slot 3
+if zero
+agzero m size
+end
+put nvstage 0 26
+ret m
+end
+fn vfchstop to bool
+put nvsched 0 0
+put nvput 0 0
+put nvret 0 0
+put nvfifo 0 0
+put nvnotify 0 0
+ret true
+end
+fn vfchan to bool
+if or eq get nvreg 1 0 ne get nvfault 0 0
+put nverr 0 neg long 16
+ret false
+end
+put nvsched 0 1
+put nvstage 0 39
+ret true
+end
+fn vfsend va ulong words uint to bool
+ksh = get nvbar 0
+if le ksh 0
+put nverr 0 neg long 5
+ret false
+end
+if not vfrpc ksh 7 va ulong words
+ret false
+end
+put nvput 0 add get nvput 0 1
 ret true
 end
 fn nvalc parent uint cls uint n ulong to uint
@@ -789,6 +1035,9 @@ end
 
 note Release flags change only after confirmed acceptance. Failed entries stay quarantined.
 fn nvmrel slot ulong to bool
+if eq get nvdrv 0 2
+ret vfmrel slot
+end
 if ne get nvdrv 0 0
 ret agmrel slot
 end
@@ -902,6 +1151,9 @@ put nverr 0 neg long 22
 ret false
 end
 fn nvalloc_ex want ulong cached bool zero bool to long
+if eq get nvdrv 0 2
+ret vfalloc_ex want cached zero
+end
 if ne get nvdrv 0 0
 ret agalloc_ex want cached zero
 end
@@ -1029,6 +1281,9 @@ end
 
 note Register this private GPU virtual address space with UVM, no buffers or kernels.
 fn nvfull to bool
+if vf_want
+ret vffull
+end
 if ag_want
 ret agfull
 end
@@ -1127,6 +1382,9 @@ ret 96
 end
 note Reverse partial channel construction before releasing its buffers or address space.
 fn nvchstop to bool
+if eq get nvdrv 0 2
+ret vfchstop
+end
 if ne get nvdrv 0 0
 ret agchstop
 end
@@ -1176,6 +1434,9 @@ end
 
 note Empty queue creation and scheduling; this routine submits no command packets.
 fn nvchan to bool
+if eq get nvdrv 0 2
+ret vfchan
+end
 if ne get nvdrv 0 0
 ret agchan
 end
@@ -1244,7 +1505,7 @@ put nvstage 0 35
 npzero
 put nvretry 0 0
 k = nvalc f 52928 0
-while eq k 0
+while eq k 0 bound 64
 if or ne get nverr 0 81 ge get nvretry 0 50
 ret false
 end
@@ -1332,6 +1593,9 @@ if ge va 1099511627776
 put nverr 0 neg long 75
 ret false
 end
+if eq get nvdrv 0 2
+ret vfsend va words
+end
 p = get nvput 0
 if eq p 18446744073709551615
 put nverr 0 neg long 75
@@ -1374,7 +1638,7 @@ put nverr 0 start
 put nvfault 0 1
 ret false
 end
-while true
+while true bound 100000000
 if eq mapget m off 4 ulong value
 put nvret 0 get nvput 0
 ret true
