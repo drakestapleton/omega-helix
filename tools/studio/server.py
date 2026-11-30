@@ -27,6 +27,7 @@ for _p in (str(STUDIO_DIR), str(TOOLS_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import agent_droids as studio_agent  # noqa: E402
 import catalog as studio_catalog  # noqa: E402
 import chain_runner as runner  # noqa: E402
 from distill import harvest as distill_harvest  # noqa: E402
@@ -427,6 +428,17 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
+        if path == "/api/agent/state":
+            try:
+                res = studio_agent.get_agent_initial_state(
+                    bin_dir=self.server.manager.bin_dir,
+                    runs_dir=self.server.manager.runs_dir,
+                )
+                self._send_json(HTTPStatus.OK, res)
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
         if path == "/api/runtime/locks":
             try:
                 res = _run_eight_pillar_locks(self.server.manager.bin_dir, self.server.manager.root)
@@ -769,11 +781,52 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
-        if path == "/api/science/overview":
+        if path == "/api/agent/chat":
             try:
-                self._send_json(HTTPStatus.OK, studio_science.get_science_overview())
+                res = studio_agent.handle_agent_chat(
+                    str(body.get("message", "")),
+                    auto_pilot=bool(body.get("auto_pilot", False)),
+                    agent_url=str(body.get("agent_url", "")),
+                    agent_model=str(body.get("agent_model", "")),
+                    bin_dir=self.server.manager.bin_dir,
+                    runs_dir=self.server.manager.runs_dir,
+                )
+                self._send_json(HTTPStatus.OK, res)
             except Exception as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/agent/profile":
+            try:
+                reset = str(body.get("action", "")).lower() == "reset"
+                prof = studio_agent.save_profile(body.get("profile") or body, reset=reset)
+                self._send_json(HTTPStatus.OK, {"ok": True, "profile": prof})
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/agent/execute":
+            try:
+                raw_hex = str(body.get("omtn01_hex") or "").strip()
+                spec = body.get("spec")
+                if raw_hex:
+                    raw_bytes = bytes.fromhex(raw_hex)
+                    sys_info = runner.detect_system(bin_dir=self.server.manager.bin_dir, runs_dir=self.server.manager.runs_dir)
+                    droid_out = studio_agent.dispatch_omtn01_to_droids(
+                        raw_bytes,
+                        local_path=body.get("local_path"),
+                        has_gb10=bool(sys_info.get("has_gb10")),
+                    )
+                    if not spec:
+                        spec = droid_out["spec"]
+                if not isinstance(spec, dict):
+                    raise ValueError("either valid omtn01_hex or spec object is required")
+                run = self.server.manager.start_chain(spec, wait=False)
+                self._send_json(HTTPStatus.OK, {"ok": True, "run_id": run.run_id, "run": run.summary()})
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            except Exception as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": str(exc)})
             return
 
         if path == "/api/runtime/locks":

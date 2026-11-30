@@ -3553,6 +3553,528 @@
     });
   }
 
+  /* ---------------- Conversational Local AI Agent + Raw-Tensor OMTN01 Droid Canvas ---------------- */
+  const OMTN_DIM_LABELS = [
+    "Code", "Docs", "CERN Sci", "Agentic",
+    "CERN Collisions", "OM-2 Kernels", "Discovery Stats", "Lean & OMSC01",
+    "Scale Tier", "Spiral MoE", "Qwen3 Arch", "GB10 GPU",
+    "Steps Norm", "spforge", "HF/GGUF Export", "Strict Verify",
+  ];
+
+  const agentState = {
+    tinkererMode: false,
+    autoPilot: false,
+    profile: null,
+    lastPlan: null,
+    activeRunId: null,
+    canvasEs: null,
+    canvasLoss: [],
+  };
+
+  function setTinkererMode(on, persist = true) {
+    agentState.tinkererMode = !!on;
+    const conv = $("conv-studio");
+    const tink = $("tinkerer-workbench");
+    const btn = $("btn-tinkerer-mode");
+    if (conv) conv.hidden = !!on;
+    if (tink) tink.hidden = !on;
+    if (btn) btn.setAttribute("aria-pressed", on ? "true" : "false");
+    if (persist) {
+      try { localStorage.setItem("omega_studio_tinkerer", on ? "1" : "0"); } catch {}
+      api("/api/agent/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tinkerer_mode: !!on }),
+      }).catch(() => {});
+    }
+    if (on) {
+      refreshEstimate();
+      refreshRuns();
+    }
+  }
+
+  function setAutoPilot(on, persist = true) {
+    agentState.autoPilot = !!on;
+    const btn = $("btn-autopilot");
+    if (btn) {
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      const sp = btn.querySelector("span:last-child");
+      if (sp) sp.textContent = on ? "Auto-Pilot: ON" : "Auto-Pilot: OFF";
+    }
+    if (persist) {
+      api("/api/agent/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ auto_pilot: !!on }),
+      }).catch(() => {});
+    }
+  }
+
+  function renderOmtnTensor(plan) {
+    const bars = $("omtn-bars");
+    const hexBox = $("omtn-hex");
+    const badge = $("omtn-status-badge");
+    if (!bars) return;
+    bars.replaceChildren();
+    const tin = plan && plan.omtn01_in ? plan.omtn01_in : null;
+    const ack = plan && plan.omtn01_ack ? plan.omtn01_ack : null;
+    const vec = (tin && Array.isArray(tin.vec16) && tin.vec16.length === 16)
+      ? tin.vec16
+      : [0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.1, 0.1, 0.1, 0.1, 0.2, 0.1, 0.1, 1.0];
+    vec.forEach((v, i) => {
+      const b = el("div", "omtn-bar");
+      const pct = Math.max(8, Math.min(100, Math.round(Number(v) * 100)));
+      b.style.height = `${pct}%`;
+      b.style.background = i >= 4 && i <= 7 ? "var(--c6)" : STRAND_COLORS[i % STRAND_COLORS.length];
+      b.title = `dim[${i}] ${OMTN_DIM_LABELS[i]} = ${Number(v).toFixed(2)}`;
+      b.addEventListener("click", () => {
+        sfx.tap();
+        if (hexBox) hexBox.textContent = `OMTN01 dim[${i}] (${OMTN_DIM_LABELS[i]}) = ${Number(v).toFixed(4)} · sha256=${tin ? tin.sha256.slice(0, 16) : "idle"}`;
+      });
+      bars.appendChild(b);
+    });
+    if (tin && hexBox) {
+      hexBox.textContent = `IN(128B): ${tin.hex_head}… · sha:${tin.sha256.slice(0, 12)} | ACK(64B): ${ack ? ack.sha256.slice(0, 12) : "—"} (zero English)`;
+    }
+    if (badge) {
+      badge.textContent = tin ? `OMTN01 · 128B ✓` : "idle · 128 B";
+      badge.className = `badge ${tin ? "assigned" : ""}`;
+    }
+  }
+
+  function renderCanvasLoss(points) {
+    const svg = $("canvas-loss-svg");
+    if (!svg) return;
+    svg.replaceChildren();
+    const W = 420, H = 128, pad = 16;
+    if (!points || !points.length) {
+      const t = svgEl("text", { x: W / 2, y: H / 2 + 4, "text-anchor": "middle", fill: "var(--muted)", "font-size": 11.5 });
+      t.textContent = "Live Droid loss curve streams here during training";
+      svg.appendChild(t);
+      return;
+    }
+    const ys = points.map((p) => p.loss).filter((x) => typeof x === "number" && Number.isFinite(x));
+    if (!ys.length) return;
+    const minY = Math.min(...ys) * 0.96;
+    const maxY = Math.max(...ys) * 1.04 + 1e-4;
+    const pts = ys.map((y, idx) => {
+      const x = pad + (ys.length === 1 ? (W - 2 * pad) / 2 : (idx / (ys.length - 1)) * (W - 2 * pad));
+      const py = pad + (1 - (y - minY) / (maxY - minY)) * (H - 2 * pad);
+      return `${x.toFixed(1)},${py.toFixed(1)}`;
+    });
+    svg.appendChild(svgEl("polyline", { points: pts.join(" "), fill: "none", stroke: "var(--c1)", "stroke-width": 2.4 }));
+    const last = ys[ys.length - 1];
+    const lbl = svgEl("text", { x: W - pad, y: pad + 10, "text-anchor": "end", fill: "var(--c3)", "font-size": 11, "font-family": "var(--font-mono)", "font-weight": 700 });
+    lbl.textContent = `loss ${last.toFixed(4)}`;
+    svg.appendChild(lbl);
+  }
+
+  function syncCanvasRunSelect(runs) {
+    const sel = $("canvas-run-select");
+    if (!sel) return;
+    const prev = sel.value;
+    sel.replaceChildren();
+    const doneRuns = (runs || []).filter((r) => r.status === "done");
+    if (!doneRuns.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "— train a model first —";
+      sel.appendChild(opt);
+      return;
+    }
+    doneRuns.forEach((r) => {
+      const opt = document.createElement("option");
+      opt.value = r.run_id;
+      opt.textContent = `${r.name || r.run_id} (${(r.strands || []).length} strands)`;
+      sel.appendChild(opt);
+    });
+    if (prev && doneRuns.some((r) => r.run_id === prev)) sel.value = prev;
+  }
+
+  function appendConvMessage(role, text, opts = {}) {
+    const box = $("conv-messages");
+    if (!box) return null;
+    const msg = el("div", `conv-msg ${role}`);
+    const who = el("div", "conv-msg-who");
+    who.append(
+      el("span", "", role === "user" ? "You" : (opts.who || "Local AI Agent")),
+      el("span", "mono", opts.meta || "")
+    );
+    msg.appendChild(who);
+    msg.appendChild(el("div", "", text));
+
+    if (opts.plan && opts.plan.spec) {
+      const p = opts.plan;
+      const spec = p.spec;
+      const est = p.estimate || {};
+      const card = el("div", "conv-plan-card");
+      card.appendChild(el("b", "", `Droid Plan: ${spec.name}`));
+      const grid = el("div", "conv-plan-grid");
+      const addEst = (k, v) => {
+        const d = el("div", "est");
+        d.append(el("span", "est-k", k), el("span", "est-v small", v));
+        grid.appendChild(d);
+      };
+      addEst("Parameters", fmtNum(est.params));
+      addEst("Base Dataset", spec.base_dataset ? (spec.base_dataset.label || spec.base_dataset.value) : "starter");
+      addEst("Strands", (spec.strands || []).length ? spec.strands.map((s) => s.name).join(" + ") : "Universal");
+      card.appendChild(grid);
+
+      const acts = el("div", "conv-plan-actions");
+      const bGo = el("button", "btn btn-sm btn-forge", "Approve & Start Training →");
+      bGo.type = "button";
+      bGo.addEventListener("click", () => {
+        sfx.milestone();
+        executeDroidPlan(p);
+      });
+      const bTink = el("button", "btn btn-sm btn-ghost", "Open in Tinkerer Backend");
+      bTink.type = "button";
+      bTink.addEventListener("click", () => {
+        sfx.tap();
+        Object.assign(state.spec, JSON.parse(JSON.stringify(spec)));
+        syncDesignControlsFromSpec();
+        renderDataSlots();
+        renderStrands();
+        setTinkererMode(true);
+        activateTab("tab-design");
+      });
+      acts.append(bGo, bTink);
+      card.appendChild(acts);
+      msg.appendChild(card);
+    }
+
+    box.appendChild(msg);
+    box.scrollTop = box.scrollHeight;
+    return msg;
+  }
+
+  function renderQuickReplies(replies) {
+    const row = $("conv-quick-replies");
+    if (!row) return;
+    row.replaceChildren();
+    (replies || []).forEach((txt) => {
+      const b = el("button", "chip", txt);
+      b.type = "button";
+      b.addEventListener("click", () => {
+        sfx.tap();
+        sendAgentMessage(txt);
+      });
+      row.appendChild(b);
+    });
+  }
+
+  function updateProfileBadge(prof) {
+    agentState.profile = prof;
+    const pill = $("agent-profile-pill");
+    if (!pill || !prof) return;
+    const doms = (prof.preferred_domains || []).slice(0, 2).join(", ");
+    pill.textContent = doms ? `Memory: ${prof.preferred_scale} · ${doms}` : `Memory: ${prof.preferred_scale || "new"}`;
+  }
+
+  async function loadAgentState() {
+    const data = await api("/api/agent/state");
+    if (!data.ok) return;
+    updateProfileBadge(data.profile);
+    if (data.profile && data.profile.auto_pilot) setAutoPilot(true, false);
+
+    // Respect saved Tinkerer preference (backwards-compatible for existing tinkerers)
+    let savedTink = null;
+    try { savedTink = localStorage.getItem("omega_studio_tinkerer"); } catch {}
+    if (savedTink === "1" || (savedTink === null && data.profile && data.profile.tinkerer_mode)) {
+      setTinkererMode(true, false);
+    }
+
+    const ap = $("agent-status-pill");
+    if (ap) {
+      if (data.active_agent) {
+        ap.textContent = `Local Agent: ${data.active_agent.name} (${data.active_agent.default_model || "ready"})`;
+        ap.className = "badge assigned";
+      } else {
+        ap.textContent = "Local Agent: Offline Planner";
+      }
+    }
+
+    // Starters
+    const sbox = $("conv-starters");
+    if (sbox) {
+      sbox.replaceChildren();
+      (data.starters || []).forEach((s) => {
+        const b = el("button", "conv-starter-card");
+        b.type = "button";
+        b.append(el("span", `qt-tag ${s.accent || "c1"}`, s.tag), el("b", "", s.title), el("small", "", s.subtitle));
+        b.addEventListener("click", () => {
+          sfx.tap();
+          sendAgentMessage(s.prompt);
+        });
+        sbox.appendChild(b);
+      });
+    }
+
+    // CERN Trainable Strands card on Live Droid Canvas
+    const sci = data.science_summary || {};
+    if ($("canvas-cern-badge")) {
+      $("canvas-cern-badge").textContent = `${fmtNum(sci.total_real_events || 0)} ev · ${Number(sci.higgs_comb_z || 0).toFixed(2)}σ`;
+    }
+    const cbox = $("canvas-cern-strands");
+    if (cbox) {
+      cbox.replaceChildren();
+      (sci.presets || []).forEach((p) => {
+        const b = el("button", "canvas-strand-btn");
+        b.type = "button";
+        b.append(el("b", "", p.name), el("span", "muted small", `Train ${p.id} →`));
+        b.addEventListener("click", () => {
+          sfx.tap();
+          sendAgentMessage(`Train a CERN physics specialist strand on ${p.id} (${p.name})`);
+        });
+        cbox.appendChild(b);
+      });
+    }
+
+    renderOmtnTensor(null);
+    renderCanvasLoss([]);
+    const msgBox = $("conv-messages");
+    if (msgBox && msgBox.childElementCount === 0) {
+      appendConvMessage(
+        "agent",
+        "Hi! I'm your Local AI Agent. Tell me what you want to build or discover (or click a goal card above). I'll learn your preferences locally and send a raw 128-byte OMTN01 tensor to the Omega Droids so they choose datasets, train strands, and verify every byte for you.",
+        { meta: data.active_agent ? data.active_agent.name : "offline" }
+      );
+      renderQuickReplies([
+        "Train 4-strand CERN physics specialists",
+        "Forge Pure-Omega code + agentic strands",
+        "Train on my own local folder",
+        "Build Qwen3 + GGUF export",
+      ]);
+    }
+  }
+
+  async function sendAgentMessage(text) {
+    const clean = String(text || "").trim();
+    if (!clean) return;
+    appendConvMessage("user", clean);
+    const inp = $("conv-input");
+    if (inp) inp.value = "";
+    const btn = $("btn-conv-send");
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api("/api/agent/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: clean,
+          auto_pilot: agentState.autoPilot,
+        }),
+      });
+      if (!res.ok) {
+        appendConvMessage("agent", res.error || "Could not process request.");
+        sfx.err();
+        return;
+      }
+      if (res.profile) updateProfileBadge(res.profile);
+      if (res.plan) {
+        agentState.lastPlan = res.plan;
+        renderOmtnTensor(res.plan);
+      }
+      appendConvMessage("agent", res.reply, { meta: res.agent_engine || "local", plan: res.plan });
+      renderQuickReplies(res.quick_replies || []);
+      if (res.auto_launch && res.plan) {
+        executeDroidPlan(res.plan);
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function executeDroidPlan(plan) {
+    if (!plan || !plan.spec) return;
+    appendConvMessage("agent", `Dispatched raw 128-byte OMTN01 tensor (${plan.omtn01_in.sha256.slice(0, 12)}) to Curator & Forge Droids — starting verified training now…`, { meta: "OMTN01 -> Droids" });
+    const res = await api("/api/agent/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        omtn01_hex: plan.omtn01_in ? plan.omtn01_in.raw_hex : "",
+        spec: plan.spec,
+      }),
+    });
+    if (!res.ok) {
+      appendConvMessage("agent", `Droids could not start run: ${res.error || "unknown error"}`, { meta: "error" });
+      sfx.err();
+      return;
+    }
+    agentState.activeRunId = res.run_id;
+    agentState.canvasLoss = [];
+    renderCanvasLoss([]);
+    if ($("btn-canvas-stop")) $("btn-canvas-stop").disabled = false;
+    if ($("canvas-run-meta")) $("canvas-run-meta").textContent = `running · ${res.run_id}`;
+    streamCanvasRun(res.run_id);
+  }
+
+  function streamCanvasRun(runId) {
+    if (agentState.canvasEs) {
+      try { agentState.canvasEs.close(); } catch {}
+      agentState.canvasEs = null;
+    }
+    const es = new EventSource(`/api/chains/${encodeURIComponent(runId)}/events`);
+    agentState.canvasEs = es;
+    es.onmessage = (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (d.kind === "metric" && typeof d.loss === "number") {
+          agentState.canvasLoss.push({ step: d.step, loss: d.loss });
+          renderCanvasLoss(agentState.canvasLoss);
+          if ($("canvas-run-meta")) $("canvas-run-meta").textContent = `step ${d.step} · loss ${d.loss.toFixed(4)}`;
+        } else if (d.kind === "stage") {
+          if ($("canvas-run-meta")) $("canvas-run-meta").textContent = `${d.stage} (${d.status})`;
+        } else if (d.kind === "done") {
+          es.close();
+          agentState.canvasEs = null;
+          if ($("btn-canvas-stop")) $("btn-canvas-stop").disabled = true;
+          const ok = d.status === "done";
+          if ($("canvas-run-meta")) $("canvas-run-meta").textContent = ok ? `DONE · verified` : `status: ${d.status}`;
+          refreshRuns().then(() => {
+            syncCanvasRunSelect(state.runs);
+            if (ok && $("canvas-run-select")) $("canvas-run-select").value = runId;
+          });
+          if (ok) {
+            sfx.celebrate();
+            celebrateBurst();
+            appendConvMessage("agent", `Droids finished forging and SHA-256 verifying run "${runId}"! Type a prompt in the "Test Your Trained Model" box on the right to sample your strands right now.`, { meta: "OMTN01 DONE" });
+          } else {
+            sfx.err();
+            appendConvMessage("agent", `Run "${runId}" ended with status: ${d.status}${d.error ? ` (${d.error})` : ""}`, { meta: d.status });
+          }
+        }
+      } catch {}
+    };
+    es.onerror = () => {
+      es.close();
+      agentState.canvasEs = null;
+      if ($("btn-canvas-stop")) $("btn-canvas-stop").disabled = true;
+    };
+  }
+
+  async function runCanvasSample() {
+    const rid = ($("canvas-run-select") && $("canvas-run-select").value) || "";
+    const prompt = ($("canvas-test-prompt") && $("canvas-test-prompt").value) || "fn main";
+    const out = $("canvas-test-out");
+    if (!rid) {
+      toast("Train a model first, then test it here.", "err");
+      sfx.err();
+      return;
+    }
+    if (out) out.textContent = "Sampling trained strands…";
+    const res = await api(`/api/chains/${encodeURIComponent(rid)}/sample`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, n_tokens: 48, temp_milli: 700, seed: 42 }),
+    });
+    if (!res.ok) {
+      if (out) out.textContent = res.error || "Sampling failed.";
+      sfx.err();
+      return;
+    }
+    if (out) out.textContent = res.text || "(empty output)";
+    sfx.assign();
+  }
+
+  function bindAgentEvents() {
+    const tinkBtn = $("btn-tinkerer-mode");
+    if (tinkBtn) tinkBtn.addEventListener("click", () => { sfx.tap(); setTinkererMode(!agentState.tinkererMode); });
+    const backBtn = $("btn-back-to-agent");
+    if (backBtn) backBtn.addEventListener("click", () => { sfx.tap(); setTinkererMode(false); });
+    const openTink = $("btn-canvas-open-tinkerer");
+    if (openTink) openTink.addEventListener("click", () => { sfx.tap(); setTinkererMode(true); activateTab("tab-forge"); });
+    const apBtn = $("btn-autopilot");
+    if (apBtn) apBtn.addEventListener("click", () => { sfx.tap(); setAutoPilot(!agentState.autoPilot); });
+
+    const form = $("conv-form");
+    if (form) {
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const inp = $("conv-input");
+        if (inp && inp.value.trim()) sendAgentMessage(inp.value);
+      });
+    }
+    const newBtn = $("btn-conv-new");
+    if (newBtn) {
+      newBtn.addEventListener("click", () => {
+        sfx.tap();
+        const box = $("conv-messages");
+        if (box) box.replaceChildren();
+        loadAgentState();
+      });
+    }
+    const forgetBtn = $("btn-conv-forget");
+    if (forgetBtn) {
+      forgetBtn.addEventListener("click", async () => {
+        sfx.tap();
+        const r = await api("/api/agent/profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "reset" }),
+        });
+        if (r.ok) {
+          updateProfileBadge(r.profile);
+          toast("Cleared local Studio memory profile.", "ok");
+        }
+      });
+    }
+    const stopBtn = $("btn-canvas-stop");
+    if (stopBtn) {
+      stopBtn.addEventListener("click", async () => {
+        if (!agentState.activeRunId) return;
+        await api(`/api/chains/${encodeURIComponent(agentState.activeRunId)}/stop`, { method: "POST", body: JSON.stringify({}) });
+        toast("Stopped active Droid run.", "info");
+      });
+    }
+    const testBtn = $("btn-canvas-test");
+    if (testBtn) testBtn.addEventListener("click", () => { sfx.tap(); runCanvasSample(); });
+
+    const omClean = $("btn-canvas-omsc-clean");
+    if (omClean) {
+      omClean.addEventListener("click", async () => {
+        const r = await api("/api/science/verify-capsule", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ capsule_id: "cern_open_discovery", fault: "clean" }),
+        });
+        if ($("canvas-omsc-out")) $("canvas-omsc-out").textContent = r.ok ? `PASS rc=0 · x0=${r.x0}` : `FAIL rc=${r.rc}`;
+        if (r.ok) sfx.milestone(); else sfx.err();
+      });
+    }
+    const omTamper = $("btn-canvas-omsc-tamper");
+    if (omTamper) {
+      omTamper.addEventListener("click", async () => {
+        const r = await api("/api/science/verify-capsule", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ capsule_id: "cern_open_discovery", fault: "tamper_bit" }),
+        });
+        if ($("canvas-omsc-out")) $("canvas-omsc-out").textContent = `TAMPER CAUGHT rc=${r.rc} (${r.error_name})`;
+        sfx.err();
+      });
+    }
+    const syncBtn = $("btn-canvas-sync-spark");
+    if (syncBtn) {
+      syncBtn.addEventListener("click", async () => {
+        if ($("canvas-omsc-out")) $("canvas-omsc-out").textContent = "Syncing latest CERN snapshot from Spark…";
+        const r = await api("/api/science/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "sync_spark_live" }),
+        });
+        if (r.ok) {
+          if ($("canvas-omsc-out")) $("canvas-omsc-out").textContent = `Synced ${fmtNum(r.total_real_events)} real CERN events (${Number(r.higgs_comb_z || 0).toFixed(2)}σ)`;
+          loadAgentState();
+          sfx.celebrate();
+        } else {
+          if ($("canvas-omsc-out")) $("canvas-omsc-out").textContent = r.error || "Spark sync unavailable";
+          sfx.err();
+        }
+      });
+    }
+  }
+
   async function boot() {
     initSwitchFallbacks();
     syncLanguageToggles();
@@ -3573,7 +4095,9 @@
     renderDag("forge-dag", null);
     bindEvents();
     bindScienceEvents();
-    await Promise.all([loadSystem(), loadCatalog(), loadSpiralPresets(), refreshEstimate(), refreshRuns(), refreshRemotes()]);
+    bindAgentEvents();
+    await Promise.all([loadSystem(), loadCatalog(), loadSpiralPresets(), refreshEstimate(), refreshRuns(), refreshRemotes(), loadAgentState()]);
+    syncCanvasRunSelect(state.runs);
   }
 
   document.addEventListener("DOMContentLoaded", boot);
