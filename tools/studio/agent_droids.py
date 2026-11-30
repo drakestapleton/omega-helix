@@ -298,6 +298,7 @@ def dispatch_omtn01_to_droids(
     use_spforge = bool(c[5])
     export_hf = bool(c[6] & 1)
     export_gguf = bool(c[6] & 2)
+    deep_train = bool(t["flags"] & 8)
 
     # 1. Curator Droid: maps raw tensor weights v[0..7] -> verified datasets & strands
     strands: list[dict[str, Any]] = []
@@ -355,8 +356,8 @@ def dispatch_omtn01_to_droids(
                 "add_layers": 1,
                 "growth": "growpro",
                 "use_fcachem": not use_gpu,
-                "steps": c[3] or 10,
-                "lr_micro": 2000,
+                "steps": c[3] or (320 if deep_train else 10),
+                "lr_micro": 8000 if deep_train else 2000,
                 "weight": max(100, int(round(1000 * max(0.1, wt) / total_w))),
                 "dataset": {"kind": "preset", "value": pid, "label": plbl},
             })
@@ -448,8 +449,12 @@ def dispatch_omtn01_to_droids(
         geo = {"V": 2048, "T": 128, "D": 384, "H": 6, "H_KV": 6, "F": 1024, "L": 8, "B": 4, "tokenizer": "bpe"}
         base_steps = c[2] or 500
     elif scale_enum == 1:
-        geo = {"V": 512, "T": 32, "D": 64, "H": 4, "H_KV": 2 if is_qwen3 else 4, "F": 128, "L": 4, "B": 2, "tokenizer": "bpe"}
-        base_steps = c[2] or 24
+        if deep_train:
+            geo = {"V": 512, "T": 96, "D": 64, "H": 4, "H_KV": 2 if is_qwen3 else 4, "F": 128, "L": 3, "B": 4, "tokenizer": "bpe"}
+            base_steps = c[2] or 1200
+        else:
+            geo = {"V": 512, "T": 32, "D": 64, "H": 4, "H_KV": 2 if is_qwen3 else 4, "F": 128, "L": 4, "B": 2, "tokenizer": "bpe"}
+            base_steps = c[2] or 24
     else:
         # Fast Nano CPU/Laptop run (~8-15s)
         geo = {"V": 256 if not is_qwen3 else 300, "T": 16 if not is_qwen3 else 32, "D": 32, "H": 2 if not is_qwen3 else 4, "H_KV": 2, "F": 64, "L": 2, "B": 2, "tokenizer": "byte" if not is_qwen3 else "bpe"}
@@ -477,7 +482,7 @@ def dispatch_omtn01_to_droids(
         "gpu_precision": "bf16",
         "use_spforge": use_spforge,
         "base_steps": base_steps,
-        "lr_micro": 3000 if scale_enum == 0 else 2000,
+        "lr_micro": 10000 if deep_train else (3000 if scale_enum == 0 else 2000),
         "spclip_mode": 1,
         "export_hf": export_hf,
         "hf_dtype": "bf16" if is_qwen3 else "f32",
@@ -552,13 +557,14 @@ def _extract_intent_from_message(msg: str, profile: dict[str, Any], has_gb10: bo
     wants_qwen = any(k in low for k in ("qwen", "gguf", "safetensors", "huggingface", "hf", "export"))
     wants_spiral = any(k in low for k in ("spiral", "moe", "2048", "razor", "crystalliz", "apu"))
     wants_spforge = any(k in low for k in ("spforge", "closed-form", "ridge", "one-shot", "instant"))
+    wants_deep = any(k in low for k in ("long", "deep", "useable", "usable", "thorough", "converge", "real model", "really train"))
 
     scale_enum = 0
     if any(k in low for k in ("120m", "huge", "large", "full gpu", "big")):
         scale_enum = 3 if has_gb10 else 1
     elif any(k in low for k in ("15m", "15.8m", "serious")):
         scale_enum = 2 if has_gb10 else 1
-    elif any(k in low for k in ("medium", "mid", "2m", "bpe")):
+    elif wants_deep or any(k in low for k in ("medium", "mid", "2m", "bpe")):
         scale_enum = 1
     elif any(k in low for k in ("fast", "quick", "nano", "tiny", "laptop")):
         scale_enum = 0
@@ -621,8 +627,8 @@ def _extract_intent_from_message(msg: str, profile: dict[str, Any], has_gb10: bo
     ctrl8 = [
         scale_enum,
         n_strands,
-        12 if scale_enum == 0 else (24 if scale_enum == 1 else 500),
-        10 if scale_enum == 0 else 16,
+        1200 if wants_deep else (12 if scale_enum == 0 else (24 if scale_enum == 1 else 500)),
+        320 if wants_deep else (10 if scale_enum == 0 else 16),
         1 if has_gb10 else 0,
         1 if wants_spforge else 0,
         export_flags,
@@ -633,6 +639,7 @@ def _extract_intent_from_message(msg: str, profile: dict[str, Any], has_gb10: bo
         "local_path": local_path,
         "domain_mask": dm,
         "scale_enum": scale_enum,
+        "wants_deep": wants_deep,
         "vec16": vec16,
         "ctrl8": ctrl8,
     }
@@ -750,7 +757,7 @@ def handle_agent_chat(
 
     # Compile strict 128-byte raw binary OMTN01 intent tensor (ZERO English!)
     raw_tensor = encode_omtn01_intent(
-        flags=1,
+        flags=1 | (8 if parsed.get("wants_deep") else 0),
         domain_mask=parsed["domain_mask"],
         vec16=parsed["vec16"],
         ctrl8=parsed["ctrl8"],
