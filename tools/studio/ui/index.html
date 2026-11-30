@@ -78,10 +78,15 @@
     <span class="brand-name">Omega <b>Studio</b></span>
   </div>
   <div class="topbar-pills">
-    <button type="button" class="pill pill-btn pill-science" id="btn-science-mode" aria-pressed="false" title="Open Science Mode (CERN Open Data + GB10 Discovery)"><svg class="ic"><use href="#i-atom"/></svg><span>Science Mode</span></button>
+    <button type="button" class="pill pill-btn pill-tutorial" id="btn-studio-tutorial" aria-haspopup="dialog" title="Open interactive step-by-step tutorial (press ?)"><svg class="ic"><use href="#i-help"/></svg><span><span class="lang-plain">Tutorial</span><span class="lang-tech">Guide (?)</span></span></button>
+    <label class="pill pill-btn jargon-toggle" for="jargon-toggle" title="Switch between everyday plain English (default) and technical jargon">
+      <input type="checkbox" id="jargon-toggle" switch aria-label="Show technical jargon">
+      <span class="jargon-toggle-text" id="jargon-toggle-label"><span class="lang-plain">Plain English</span><span class="lang-tech">Tech Jargon</span></span>
+    </label>
+    <button type="button" class="pill pill-btn pill-science" id="btn-science-mode" aria-pressed="false" title="Open Science Mode (Real CERN Physics Explorer)"><svg class="ic"><use href="#i-atom"/></svg><span><span class="lang-plain">Science Lab</span><span class="lang-tech">Science Mode</span></span></button>
     <span class="pill" id="sys-pill" title="Host system"><svg class="ic"><use href="#i-chip"/></svg><span id="sys-text">probing host…</span></span>
     <span class="pill pill-run" id="run-pill" data-state="idle"><span class="dot" aria-hidden="true"></span><span id="run-pill-text">No active forge</span></span>
-    <button type="button" class="pill pill-btn" id="btn-remote-ssh" command="show-modal" commandfor="remote-ssh-dialog"><span class="dot" aria-hidden="true"></span><span id="remote-ssh-label">Remote / SSH</span></button>
+    <button type="button" class="pill pill-btn" id="btn-remote-ssh" command="show-modal" commandfor="remote-ssh-dialog"><span class="dot" aria-hidden="true"></span><span id="remote-ssh-label"><span class="lang-plain">Remote Computer</span><span class="lang-tech">Remote / SSH</span></span></button>
     <button type="button" class="pill pill-btn theme-toggle" id="theme-toggle" aria-label="Switch color theme">
       <span class="theme-opt theme-opt-light" aria-hidden="true">☀ Light</span>
       <span class="theme-opt theme-opt-dark" aria-hidden="true">✦ Starry</span>
@@ -95,83 +100,92 @@
   <section class="glass quick-train" aria-labelledby="qt-title">
     <div class="qt-head">
       <div>
-        <p class="eyebrow">1-Click Quick Train · Sovereign Intelligence™ · Zero Telemetry</p>
-        <h1 id="qt-title">Pick what you want to train — <span class="grad">Helix handles the rest</span></h1>
-        <p class="lede qt-lede">Click any goal below (or paste your own folder) to automatically verify data, train a model on your hardware, and open it in the Playground. Want full control over datasets, layers, or distillation? Use the advanced tabs below anytime.</p>
+        <p class="eyebrow"><span class="lang-plain">1-Click Quick Start · Private &amp; Offline · Zero Tracking</span><span class="lang-tech">1-Click Quick Train · Sovereign Intelligence · Zero Telemetry</span></p>
+        <h1 id="qt-title"><span class="lang-plain">Pick what you want to build — <span class="grad">Studio handles the rest</span></span><span class="lang-tech">Pick what you want to train — <span class="grad">Helix handles the rest</span></span></h1>
+        <p class="lede qt-lede"><span class="lang-plain">Click any card below (or paste your own folder of notes or code) to train a private AI right on your own computer and try it out in seconds. Want the deep engineering terms? Flip the <b>Plain English</b> switch in the top bar anytime.</span><span class="lang-tech">Click any goal below (or paste your own folder) to automatically verify data, train a model on your hardware, and open it in the Playground. Want full control over datasets, layers, or distillation? Use the advanced tabs below anytime.</span></p>
       </div>
       <details class="qt-guide">
-        <summary>How does this work? (Plain-English Guide)</summary>
+        <summary><span class="lang-plain">How does this work? (3-Step Summary)</span><span class="lang-tech">How does this work? (Plain-English Guide)</span></summary>
         <div class="qt-guide-body">
-          <p><b>1. Pick a goal:</b> Choose one of the 4 cards below, or paste a path to your own text/code folder and click <b>Train My Data</b>.</p>
-          <p><b>2. Automatic training:</b> Helix builds a small frozen <b>Base Trunk</b>, then grows modular <b>DNA Strands</b> (<code>.sp</code> patches) on top without overwriting the base — every file is SHA-256 verified.</p>
-          <p><b>3. Try it immediately:</b> When training finishes, click <b>Try Your Model →</b> to chat/generate with standard text, <b>OMG-Masked</b> (100% compiler-valid code), or <b>Arboris-Guided</b> (fast associative bypass).</p>
-          <p class="muted small"><b>Glossary:</b> <b>Base Trunk</b> = frozen foundation model · <b>DNA Strand (<code>.sp</code>)</b> = portable skill patch · <b><code>spclip</code></b> = blends strands at runtime · <b>OMG-Masked</b> = grammar wall guaranteeing valid <code>.om</code> code · <b>Arboris-Guided</b> = skips neural layers on known patterns.</p>
+          <div class="lang-plain">
+            <p><b>1. Pick a starting goal:</b> Click one of the 4 cards below, or paste a folder from your computer and click <b>Train on My Files</b>.</p>
+            <p><b>2. Automatic private training:</b> Studio builds a small core brain, then snaps on modular skill add-ons without erasing what it already knows. Every file gets a tamper-proof fingerprint.</p>
+            <p><b>3. Try it right away:</b> When it finishes, click <b>Try Your AI →</b> to chat, generate error-free code, or explore real physics data in the Science Lab.</p>
+            <p style="margin-top:8px"><button type="button" class="btn btn-primary btn-sm js-open-tutorial"><svg class="ic"><use href="#i-help"/></svg>Open Full Interactive Tutorial →</button></p>
+          </div>
+          <div class="lang-tech">
+            <p><b>1. Pick a goal:</b> Choose one of the 4 cards below, or paste a path to your own text/code folder and click <b>Train My Data</b>.</p>
+            <p><b>2. Automatic training:</b> Helix builds a small frozen <b>Base Trunk</b>, then grows modular <b>DNA Strands</b> (<code>.sp</code> patches) on top without overwriting the base — every file is SHA-256 verified.</p>
+            <p><b>3. Try it immediately:</b> When training finishes, click <b>Try Your Model →</b> to chat/generate with standard text, <b>OMG-Masked</b> (100% compiler-valid code), or <b>Arboris-Guided</b> (fast associative bypass).</p>
+            <p class="muted small"><b>Glossary:</b> <b>Base Trunk</b> = frozen foundation model · <b>DNA Strand (<code>.sp</code>)</b> = portable skill patch · <b><code>spclip</code></b> = blends strands at runtime · <b>OMG-Masked</b> = grammar wall guaranteeing valid <code>.om</code> code · <b>Arboris-Guided</b> = skips neural layers on known patterns.</p>
+            <p style="margin-top:8px"><button type="button" class="btn btn-primary btn-sm js-open-tutorial"><svg class="ic"><use href="#i-help"/></svg>Open Full Interactive Tutorial →</button></p>
+          </div>
         </div>
       </details>
     </div>
 
     <div class="qt-scale-row" role="radiogroup" aria-label="Model scale and run length">
-      <span class="small muted"><b>Scale &amp; run length:</b></span>
-      <label class="qt-scale"><input type="radio" name="qtscale" value="nano" checked><span><b>Nano</b> · 40K · 12 steps (~10s CPU)</span></label>
-      <label class="qt-scale"><input type="radio" name="qtscale" value="medium"><span><b>Medium</b> · 2.6M · 1,000 steps (GB10 BF16)</span></label>
-      <label class="qt-scale"><input type="radio" name="qtscale" value="full15m"><span><b>15.8M Full</b> · Rung 10 · 10,000 steps (GB10 BF16)</span></label>
-      <label class="qt-scale"><input type="radio" name="qtscale" value="large30m"><span><b>30M Long Run</b> · 16L · 30,000 steps (GB10 BF16)</span></label>
-      <label class="qt-scale qt-scale-dna120m"><input type="radio" name="qtscale" value="dna120m"><span><b>120M DNA</b> · 116.7M+ · Multi-Strand (GB10 BF16)</span></label>
+      <span class="small muted"><b><span class="lang-plain">Size &amp; speed:</span><span class="lang-tech">Scale &amp; run length:</span></b></span>
+      <label class="qt-scale"><input type="radio" name="qtscale" value="nano" checked><span><span class="lang-plain"><b>Quick Test</b> · Tiny · ~10 sec on any computer</span><span class="lang-tech"><b>Nano</b> · 40K · 12 steps (~10s CPU)</span></span></label>
+      <label class="qt-scale"><input type="radio" name="qtscale" value="medium"><span><span class="lang-plain"><b>Medium</b> · Balanced · Needs fast GPU</span><span class="lang-tech"><b>Medium</b> · 2.6M · 1,000 steps (GB10 BF16)</span></span></label>
+      <label class="qt-scale"><input type="radio" name="qtscale" value="full15m"><span><span class="lang-plain"><b>Full</b> · Stronger · Longer GPU run</span><span class="lang-tech"><b>15.8M Full</b> · Rung 10 · 10,000 steps (GB10 BF16)</span></span></label>
+      <label class="qt-scale"><input type="radio" name="qtscale" value="large30m"><span><span class="lang-plain"><b>Large</b> · Deep training · Overnight GPU</span><span class="lang-tech"><b>30M Long Run</b> · 16L · 30,000 steps (GB10 BF16)</span></span></label>
+      <label class="qt-scale qt-scale-dna120m"><input type="radio" name="qtscale" value="dna120m"><span><span class="lang-plain"><b>Pro Multi-Skill</b> · Huge · Dedicated GPU</span><span class="lang-tech"><b>120M DNA</b> · 116.7M+ · Multi-Strand (GB10 BF16)</span></span></label>
     </div>
 
     <div class="qt-spiral-bar" role="group" aria-label="Spiral Weave Razor MoE presets">
-      <span class="small muted"><b>Spiral Weave (Razor MoE — 1B to 32.5B):</b></span>
-      <button type="button" class="qt-spiral-btn" data-spiral="mini64"><b>Mini-Spiral</b> · 64 Razor Strands · ~1.2B (W4)</button>
-      <button type="button" class="qt-spiral-btn" data-spiral="mid256"><b>Mid-Spiral</b> · 256 Strands · ~4.2B (W4)</button>
-      <button type="button" class="qt-spiral-btn qt-spiral-flagship" data-spiral="flagship2048"><b>Flagship Spiral-2048</b> · 32.5B · 15 GiB W4</button>
-      <button type="button" class="qt-spiral-btn qt-spiral-apu" id="btn-qt-apuweave"><b>⚡ Full-APU Weave</b> · 48 SMs + 20 Grace Cores</button>
+      <span class="small muted"><b><span class="lang-plain">Expert Team Builder (many specialists combined):</span><span class="lang-tech">Spiral Weave (Razor MoE — 1B to 32.5B):</span></b></span>
+      <button type="button" class="qt-spiral-btn" data-spiral="mini64"><span class="lang-plain"><b>Small Team</b> · 64 Specialists · ~1.2B</span><span class="lang-tech"><b>Mini-Spiral</b> · 64 Razor Strands · ~1.2B (W4)</span></button>
+      <button type="button" class="qt-spiral-btn" data-spiral="mid256"><span class="lang-plain"><b>Medium Team</b> · 256 Specialists · ~4.2B</span><span class="lang-tech"><b>Mid-Spiral</b> · 256 Strands · ~4.2B (W4)</span></button>
+      <button type="button" class="qt-spiral-btn qt-spiral-flagship" data-spiral="flagship2048"><span class="lang-plain"><b>Flagship Team</b> · 2,048 Specialists · 32.5B</span><span class="lang-tech"><b>Flagship Spiral-2048</b> · 32.5B · 15 GiB W4</span></button>
+      <button type="button" class="qt-spiral-btn qt-spiral-apu" id="btn-qt-apuweave"><span class="lang-plain"><b>⚡ Turbo Build</b> · Uses GPU + CPU together</span><span class="lang-tech"><b>⚡ Full-APU Weave</b> · 48 SMs + 20 Grace Cores</span></button>
     </div>
 
     <div class="qt-grid" role="group" aria-label="One-click training goals">
       <button type="button" class="qt-card" data-qt="starter">
-        <span class="qt-tag c1">Recommended First Run · ~10s</span>
-        <b>All-in-One Starter Helix</b>
-        <small>Trains a Base Trunk + Code &amp; Reasoning DNA strands on the built-in repo corpus.</small>
-        <span class="qt-cta">Train Now →</span>
+        <span class="qt-tag c1"><span class="lang-plain">Best First Run · ~10s</span><span class="lang-tech">Recommended First Run · ~10s</span></span>
+        <b><span class="lang-plain">All-in-One Starter AI</span><span class="lang-tech">All-in-One Starter Helix</span></b>
+        <small><span class="lang-plain">Builds a small core AI plus two snap-on skills (Coding &amp; Reasoning) using built-in sample files.</span><span class="lang-tech">Trains a Base Trunk + Code &amp; Reasoning DNA strands on the built-in repo corpus.</span></small>
+        <span class="qt-cta"><span class="lang-plain">Start Training →</span><span class="lang-tech">Train Now →</span></span>
       </button>
       <button type="button" class="qt-card" data-qt="code">
-        <span class="qt-tag c2">Multi-Strand DNA · FREEZE_LAYERS</span>
-        <b>Code + Agentic Coordination</b>
-        <small>Trains a frozen base trunk + braided <code>Code</code> &amp; <code>Agentic Coordination</code> strands (<code>gtrainb</code> + <code>spclip</code>).</small>
-        <span class="qt-cta">Train Now →</span>
+        <span class="qt-tag c2"><span class="lang-plain">2 Snap-On Skills</span><span class="lang-tech">Multi-Strand DNA · FREEZE_LAYERS</span></span>
+        <b><span class="lang-plain">Coding + Teamwork Helper</span><span class="lang-tech">Code + Agentic Coordination</span></b>
+        <small><span class="lang-plain">Keeps the core brain locked while adding separate Coding and Planning skills that blend on demand.</span><span class="lang-tech">Trains a frozen base trunk + braided <code>Code</code> &amp; <code>Agentic Coordination</code> strands (<code>gtrainb</code> + <code>spclip</code>).</span></small>
+        <span class="qt-cta"><span class="lang-plain">Start Training →</span><span class="lang-tech">Train Now →</span></span>
       </button>
       <button type="button" class="qt-card" data-qt="docs">
-        <span class="qt-tag c3">Technical Docs</span>
-        <b>Docs &amp; Architecture Assistant</b>
-        <small>Trains on architecture specs &amp; READMEs with a frozen trunk and specialist Q&amp;A strand.</small>
-        <span class="qt-cta">Train Now →</span>
+        <span class="qt-tag c3"><span class="lang-plain">Notes &amp; Guides</span><span class="lang-tech">Technical Docs</span></span>
+        <b><span class="lang-plain">Docs &amp; Q&amp;A Assistant</span><span class="lang-tech">Docs &amp; Architecture Assistant</span></b>
+        <small><span class="lang-plain">Learns from project guides and documentation so it can answer questions accurately.</span><span class="lang-tech">Trains on architecture specs &amp; READMEs with a frozen trunk and specialist Q&amp;A strand.</span></small>
+        <span class="qt-cta"><span class="lang-plain">Start Training →</span><span class="lang-tech">Train Now →</span></span>
       </button>
       <button type="button" class="qt-card" data-qt="qwen3">
-        <span class="qt-tag c4">HF + GGUF Export</span>
-        <b>Qwen3 Universal Model</b>
-        <small>Trains a Qwen3-architecture model (<code>OLLMCK04</code>) and exports Safetensors + GGUF v3.</small>
-        <span class="qt-cta">Train Now →</span>
+        <span class="qt-tag c4"><span class="lang-plain">Shareable Format</span><span class="lang-tech">HF + GGUF Export</span></span>
+        <b><span class="lang-plain">Universal Shareable AI</span><span class="lang-tech">Qwen3 Universal Model</span></b>
+        <small><span class="lang-plain">Trains a widely compatible AI and saves it in standard formats other apps can open.</span><span class="lang-tech">Trains a Qwen3-architecture model (<code>OLLMCK04</code>) and exports Safetensors + GGUF v3.</span></small>
+        <span class="qt-cta"><span class="lang-plain">Start Training →</span><span class="lang-tech">Train Now →</span></span>
       </button>
     </div>
 
     <div class="qt-custom">
-      <label for="qt-local-path" class="small muted"><b>Or train on your own files:</b></label>
+      <label for="qt-local-path" class="small muted"><b><span class="lang-plain">Or train on your own files:</span><span class="lang-tech">Or train on your own files:</span></b></label>
       <input id="qt-local-path" type="text" placeholder="/path/to/your/notes-or-code-folder" autocomplete="off" spellcheck="false">
-      <button type="button" class="btn btn-forge" id="btn-qt-local"><svg class="ic"><use href="#i-bolt"/></svg>Train My Data</button>
+      <button type="button" class="btn btn-forge" id="btn-qt-local"><svg class="ic"><use href="#i-bolt"/></svg><span class="lang-plain">Train on My Files</span><span class="lang-tech">Train My Data</span></button>
     </div>
   </section>
 
   <div class="adv-bar">
-    <span class="adv-label">Advanced Workspace <small class="muted">— customize datasets, architecture, telemetry, playground, or distillation</small></span>
+    <span class="adv-label"><span class="lang-plain">Workspace Tabs <small class="muted">— explore training data, customize your AI, watch progress, chat, or open the Science Lab</small></span><span class="lang-tech">Advanced Workspace <small class="muted">— customize datasets, architecture, telemetry, playground, or distillation</small></span></span>
   </div>
 
   <div class="tabs" role="tablist" aria-label="Studio stages" focusgroup="tablist nomemory">
-    <button type="button" role="tab" id="tab-discover" aria-controls="panel-discover" aria-selected="true" focusgroupstart data-accent="c1"><span class="tab-n">1</span>Discover Data</button>
-    <button type="button" role="tab" id="tab-design" aria-controls="panel-design" aria-selected="false" tabindex="-1" data-accent="c2"><span class="tab-n">2</span>Design Helix Chain</button>
-    <button type="button" role="tab" id="tab-forge" aria-controls="panel-forge" aria-selected="false" tabindex="-1" data-accent="c3"><span class="tab-n">3</span>Forge &amp; Telemetry</button>
-    <button type="button" role="tab" id="tab-play" aria-controls="panel-play" aria-selected="false" tabindex="-1" data-accent="c4"><span class="tab-n">4</span>Playground &amp; Exports</button>
-    <button type="button" role="tab" id="tab-distill" aria-controls="panel-distill" aria-selected="false" tabindex="-1" data-accent="c5"><span class="tab-n">5</span>Distill Network</button>
-    <button type="button" role="tab" id="tab-science" aria-controls="panel-science" aria-selected="false" tabindex="-1" data-accent="c6"><span class="tab-n">6</span>Science Mode</button>
+    <button type="button" role="tab" id="tab-discover" aria-controls="panel-discover" aria-selected="true" focusgroupstart data-accent="c1"><span class="tab-n">1</span><span class="lang-plain">Pick Data</span><span class="lang-tech">Discover Data</span></button>
+    <button type="button" role="tab" id="tab-design" aria-controls="panel-design" aria-selected="false" tabindex="-1" data-accent="c2"><span class="tab-n">2</span><span class="lang-plain">Customize AI</span><span class="lang-tech">Design Helix Chain</span></button>
+    <button type="button" role="tab" id="tab-forge" aria-controls="panel-forge" aria-selected="false" tabindex="-1" data-accent="c3"><span class="tab-n">3</span><span class="lang-plain">Train &amp; Progress</span><span class="lang-tech">Forge &amp; Telemetry</span></button>
+    <button type="button" role="tab" id="tab-play" aria-controls="panel-play" aria-selected="false" tabindex="-1" data-accent="c4"><span class="tab-n">4</span><span class="lang-plain">Try Your AI</span><span class="lang-tech">Playground &amp; Exports</span></button>
+    <button type="button" role="tab" id="tab-distill" aria-controls="panel-distill" aria-selected="false" tabindex="-1" data-accent="c5"><span class="tab-n">5</span><span class="lang-plain">Learn from Teacher</span><span class="lang-tech">Distill Network</span></button>
+    <button type="button" role="tab" id="tab-science" aria-controls="panel-science" aria-selected="false" tabindex="-1" data-accent="c6"><span class="tab-n">6</span><span class="lang-plain">Science Lab</span><span class="lang-tech">Science Mode</span></button>
   </div>
 
   <!-- ============ TAB 1: DISCOVER ============ -->
@@ -429,18 +443,18 @@
   <section class="panel" role="tabpanel" id="panel-play" aria-labelledby="tab-play" tabindex="0" hidden>
     <div class="grid-play">
       <div class="glass block">
-        <h2>Playground &amp; decode engine</h2>
-        <p class="muted small" style="margin:0 0 10px">Pick a trained model and click <b>Generate</b>. <b>Standard</b> generates normal text; <b>OMG-Masked</b> guarantees 100% compiler-valid <code>.om</code> code; <b>Arboris-Guided</b> skips neural layers on known patterns for speed.</p>
+        <h2><span class="lang-plain">Try Your AI</span><span class="lang-tech">Playground &amp; decode engine</span></h2>
+        <p class="muted small" style="margin:0 0 10px"><span class="lang-plain">Pick a trained AI and click <b>Generate</b>. <b>Normal Writing</b> creates regular text; <b>Error-Free Code</b> guarantees valid code syntax; <b>Fast Memory Shortcut</b> skips extra steps when it recognizes familiar patterns.</span><span class="lang-tech">Pick a trained model and click <b>Generate</b>. <b>Standard</b> generates normal text; <b>OMG-Masked</b> guarantees 100% compiler-valid <code>.om</code> code; <b>Arboris-Guided</b> skips neural layers on known patterns for speed.</span></p>
         <div class="field">
-          <label for="play-run">Forged chain</label>
+          <label for="play-run"><span class="lang-plain">Trained AI run</span><span class="lang-tech">Forged chain</span></label>
           <select id="play-run"><option value="">— forge a chain first —</option></select>
         </div>
         <fieldset class="seg">
-          <legend>Decode engine</legend>
-          <input type="radio" name="playmode" id="pm-std" value="std" checked><label for="pm-std"><b>Standard / spclip</b><small>DNA strand mixer</small></label>
-          <input type="radio" name="playmode" id="pm-omg" value="omg"><label for="pm-omg"><b>OMG-Masked</b><small>100% omc-valid .om</small></label>
-          <input type="radio" name="playmode" id="pm-arb" value="arbsamp"><label for="pm-arb"><b>Arboris-Guided</b><small>Bypass + OMG + LTP0</small></label>
-          <input type="radio" name="playmode" id="pm-spiral" value="spiral"><label for="pm-spiral"><b>Spiral Weave</b><small>Top-K OLLMSP02 MoE</small></label>
+          <legend><span class="lang-plain">Writing style</span><span class="lang-tech">Decode engine</span></legend>
+          <input type="radio" name="playmode" id="pm-std" value="std" checked><label for="pm-std"><b><span class="lang-plain">Normal / Skill Mix</span><span class="lang-tech">Standard / spclip</span></b><small><span class="lang-plain">blends your skills</span><span class="lang-tech">DNA strand mixer</span></small></label>
+          <input type="radio" name="playmode" id="pm-omg" value="omg"><label for="pm-omg"><b><span class="lang-plain">Error-Free Code</span><span class="lang-tech">OMG-Masked</span></b><small><span class="lang-plain">always valid syntax</span><span class="lang-tech">100% omc-valid .om</span></small></label>
+          <input type="radio" name="playmode" id="pm-arb" value="arbsamp"><label for="pm-arb"><b><span class="lang-plain">Fast Shortcut</span><span class="lang-tech">Arboris-Guided</span></b><small><span class="lang-plain">uses instant memory</span><span class="lang-tech">Bypass + OMG + LTP0</span></small></label>
+          <input type="radio" name="playmode" id="pm-spiral" value="spiral"><label for="pm-spiral"><b><span class="lang-plain">Expert Team</span><span class="lang-tech">Spiral Weave</span></b><small><span class="lang-plain">picks top specialists</span><span class="lang-tech">Top-K OLLMSP02 MoE</span></small></label>
         </fieldset>
         <div id="spiral-play-cfg" class="spiral-play-cfg" hidden>
           <div class="form-grid two">
@@ -601,31 +615,31 @@
     <div class="glass block sci-hero">
       <div class="sci-hero-head">
         <div>
-          <p class="eyebrow">Science Mode · Pure Seeded OM-2 · Zero ROOT C++ · Zero CUDA</p>
-          <h2 class="sci-title">Live CERN Open Data &amp; 48-SM GB10 <span class="grad">Discovery Workbench</span></h2>
-          <p class="muted small sci-lede">Inspect genuine ATLAS 13 TeV and CMS Run 1 collision spectra, stress-test Higgs significance with live 4D nuisance profiling, toggle blind CWoLa anomaly injections, and cryptographically verify 672-byte <code>OMSC01</code> proof capsules with 1-bit tamper tests.</p>
+          <p class="eyebrow"><span class="lang-plain">Science Lab · Real Particle Collider Data · Built-in Math Proof</span><span class="lang-tech">Science Mode · Pure Seeded OM-2 · Zero ROOT C++ · Zero CUDA</span></p>
+          <h2 class="sci-title"><span class="lang-plain">Explore Real CERN Atom-Smasher Data <span class="grad">Right on Your Screen</span></span><span class="lang-tech">Live CERN Open Data &amp; 48-SM GB10 <span class="grad">Discovery Workbench</span></span></h2>
+          <p class="muted small sci-lede"><span class="lang-plain">Look inside real particle collisions from CERN's Large Hadron Collider, drag "what-if" measurement sliders to see if the Higgs boson discovery holds up, test an anomaly detector for false alarms, and try breaking a tamper-proof digital receipt by flipping a single bit.</span><span class="lang-tech">Inspect genuine ATLAS 13 TeV and CMS Run 1 collision spectra, stress-test Higgs significance with live 4D nuisance profiling, toggle blind CWoLa anomaly injections, and cryptographically verify 672-byte <code>OMSC01</code> proof capsules with 1-bit tamper tests.</span></p>
         </div>
         <div class="sci-hero-actions">
-          <button type="button" class="btn btn-primary btn-sm" id="btn-sci-verify-local"><svg class="ic"><use href="#i-shield"/></svg>Verify Pure-OM Witness</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-sci-sync-spark"><svg class="ic"><use href="#i-sync"/></svg>Sync Live Spark 75M</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-science-help" aria-haspopup="dialog"><svg class="ic"><use href="#i-help"/></svg>Guide (?)</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-sci-verify-local"><svg class="ic"><use href="#i-shield"/></svg><span class="lang-plain">Run Local Proof Check</span><span class="lang-tech">Verify Pure-OM Witness</span></button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-sci-sync-spark"><svg class="ic"><use href="#i-sync"/></svg><span class="lang-plain">Pull Latest 75M Data</span><span class="lang-tech">Sync Live Spark 75M</span></button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-science-help" aria-haspopup="dialog"><svg class="ic"><use href="#i-help"/></svg><span class="lang-plain">Step-by-Step Tutorial</span><span class="lang-tech">Guide (?)</span></button>
         </div>
       </div>
 
       <div class="sci-badges" id="sci-scope-badges" aria-live="polite">
-        <span class="badge sci-b-scope" id="sci-badge-scope">MICROKERNEL_SASS_PASS</span>
-        <span class="badge sci-b-vfio" id="sci-badge-vfio">Zero-NVIDIA VFIO · XID Δ=0</span>
-        <span class="badge sci-b-lean" id="sci-badge-lean">Lean 4 · 15/15 · 0 sorry</span>
-        <span class="badge sci-b-mode" id="sci-badge-mode">Paper #31 Verified Baseline</span>
-        <button type="button" class="badge sci-b-doi" id="sci-doi-link" title="Copy Zenodo DOI">DOI 10.5281/zenodo.24672179</button>
+        <span class="badge sci-b-scope" id="sci-badge-scope">Hardware Verified</span>
+        <span class="badge sci-b-vfio" id="sci-badge-vfio">0 Hardware Errors</span>
+        <span class="badge sci-b-lean" id="sci-badge-lean">15/15 Math Proofs Checked</span>
+        <span class="badge sci-b-mode" id="sci-badge-mode">Published Verified Data</span>
+        <button type="button" class="badge sci-b-doi" id="sci-doi-link" title="Copy published paper link">DOI 10.5281/zenodo.24672179</button>
       </div>
 
       <div class="kpis sci-kpis">
-        <div class="kpi c1"><span class="kpi-k">Real CERN Events</span><span class="kpi-v" id="sci-kpi-events">1,609,254</span></div>
-        <div class="kpi c6"><span class="kpi-k">Real Higgs Z</span><span class="kpi-v" id="sci-kpi-higgs">4.30σ</span></div>
-        <div class="kpi c2"><span class="kpi-k">Live GB10 Trials</span><span class="kpi-v" id="sci-kpi-trials">53.57B</span></div>
-        <div class="kpi c3"><span class="kpi-k">Global LEE Rate</span><span class="kpi-v" id="sci-kpi-lee">524.39B/s</span></div>
-        <div class="kpi c4"><span class="kpi-k">GPU↔CPU Mismatches</span><span class="kpi-v" id="sci-kpi-diff">0</span></div>
+        <div class="kpi c1"><span class="kpi-k"><span class="lang-plain">Real Collisions</span><span class="lang-tech">Real CERN Events</span></span><span class="kpi-v" id="sci-kpi-events">1,609,254</span></div>
+        <div class="kpi c6"><span class="kpi-k"><span class="lang-plain">Higgs Confidence</span><span class="lang-tech">Real Higgs Z</span></span><span class="kpi-v" id="sci-kpi-higgs">4.30σ</span></div>
+        <div class="kpi c2"><span class="kpi-k"><span class="lang-plain">Simulations Run</span><span class="lang-tech">Live GB10 Trials</span></span><span class="kpi-v" id="sci-kpi-trials">53.57B</span></div>
+        <div class="kpi c3"><span class="kpi-k"><span class="lang-plain">Checks / Second</span><span class="lang-tech">Global LEE Rate</span></span><span class="kpi-v" id="sci-kpi-lee">524.39B/s</span></div>
+        <div class="kpi c4"><span class="kpi-k"><span class="lang-plain">Calculation Errors</span><span class="lang-tech">GPU↔CPU Mismatches</span></span><span class="kpi-v" id="sci-kpi-diff">0</span></div>
       </div>
 
       <div class="sci-presets" id="sci-presets" role="group" aria-label="One-click science experiments"></div>
@@ -636,52 +650,52 @@
         <div class="glass block">
           <div class="block-h">
             <div>
-              <h2 id="sci-active-title">ATLAS 13 TeV Higgs Discovery (H→4ℓ + H→γγ)</h2>
-              <p class="muted small" id="sci-active-unlock" style="margin:4px 0 0">Select any preset above to explore real collision data and verified GPU physics sweeps.</p>
+              <h2 id="sci-active-title">Finding the Higgs Boson in Real Collider Data</h2>
+              <p class="muted small" id="sci-active-unlock" style="margin:4px 0 0">Click any experiment card above to explore real atom-smasher measurements.</p>
             </div>
             <div class="chip-row small" id="sci-chart-controls" role="group" aria-label="Chart display controls"></div>
           </div>
           <div class="sci-chart-wrap">
             <svg id="sci-chart" viewBox="0 0 760 310" role="img" aria-labelledby="sci-chart-title"><title id="sci-chart-title">Interactive CERN Open Data and GB10 physics visualization</title></svg>
           </div>
-          <div class="sci-readout" id="sci-hover-readout" aria-live="polite">Click or hover any bar or point on the chart to inspect exact real CERN counts and mass windows.</div>
+          <div class="sci-readout" id="sci-hover-readout" aria-live="polite">Click or hover any bar or point on the chart to inspect exact real collision counts.</div>
         </div>
 
         <div class="glass block" id="sci-profiler-card">
           <div class="block-h">
-            <h2>Live 4D Nuisance Profiler <span class="muted small">(Exact 2,401-pt CCGV Profiled Poisson Likelihood)</span></h2>
+            <h2><span class="lang-plain">What-If Measurement Uncertainty Lab <span class="muted small">(Does the discovery hold up?)</span></span><span class="lang-tech">Live 4D Nuisance Profiler <span class="muted small">(Exact 2,401-pt CCGV Profiled Poisson Likelihood)</span></span></h2>
             <div class="chip-row small">
-              <button type="button" class="chip sci-prof-preset" data-prof="h4l">ATLAS H→4ℓ (36 vs 16)</button>
-              <button type="button" class="chip sci-prof-preset" data-prof="hgg">ATLAS H→γγ</button>
-              <button type="button" class="chip sci-prof-preset" data-prof="wmass">CMS W +70 MeV</button>
-              <button type="button" class="chip sci-prof-preset" data-prof="null">Null Control (0σ)</button>
+              <button type="button" class="chip sci-prof-preset" data-prof="h4l"><span class="lang-plain">Higgs 4-Particle (36 vs 16)</span><span class="lang-tech">ATLAS H→4ℓ (36 vs 16)</span></button>
+              <button type="button" class="chip sci-prof-preset" data-prof="hgg"><span class="lang-plain">Higgs Light-Pairs</span><span class="lang-tech">ATLAS H→γγ</span></button>
+              <button type="button" class="chip sci-prof-preset" data-prof="wmass"><span class="lang-plain">Heavy W-Boson Test</span><span class="lang-tech">CMS W +70 MeV</span></button>
+              <button type="button" class="chip sci-prof-preset" data-prof="null"><span class="lang-plain">Empty Noise Check (0)</span><span class="lang-tech">Null Control (0σ)</span></button>
             </div>
           </div>
-          <p class="muted small" style="margin:0 0 10px">Drag luminosity, energy-scale, resolution, and background-slope uncertainties to watch how real systematic nuisances dilute statistical significance <code>Z_stat → Z_prof</code> while genuine Higgs peaks survive.</p>
+          <p class="muted small" style="margin:0 0 10px"><span class="lang-plain">Real scientific detectors aren't 100% perfect. Drag the sliders below to add extra measurement wobble (brightness, energy calibration, blurriness, or background tilt) and watch how a genuine Higgs discovery stays strong even under stress.</span><span class="lang-tech">Drag luminosity, energy-scale, resolution, and background-slope uncertainties to watch how real systematic nuisances dilute statistical significance <code>Z_stat → Z_prof</code> while genuine Higgs peaks survive.</span></p>
           <div class="sci-prof-kpis" aria-live="polite">
-            <div class="est"><span class="est-k">Stat Z (q₀)</span><span class="est-v" id="sci-prof-stat">4.29σ (18.39)</span></div>
-            <div class="est"><span class="est-k">4D Profiled Z (q₀)</span><span class="est-v" id="sci-prof-prof">4.05σ (16.40)</span></div>
-            <div class="est"><span class="est-k">Systematic Shift ΔZ</span><span class="est-v" id="sci-prof-delta">-0.24σ</span></div>
-            <div class="est"><span class="est-k">Best Nuisance Pulls</span><span class="est-v small" id="sci-prof-pulls">—</span></div>
+            <div class="est"><span class="est-k"><span class="lang-plain">Raw Confidence</span><span class="lang-tech">Stat Z (q₀)</span></span><span class="est-v" id="sci-prof-stat">4.29σ (18.39)</span></div>
+            <div class="est"><span class="est-k"><span class="lang-plain">After Uncertainty</span><span class="lang-tech">4D Profiled Z (q₀)</span></span><span class="est-v" id="sci-prof-prof">4.05σ (16.40)</span></div>
+            <div class="est"><span class="est-k"><span class="lang-plain">Confidence Change</span><span class="lang-tech">Systematic Shift ΔZ</span></span><span class="est-v" id="sci-prof-delta">-0.24σ</span></div>
+            <div class="est"><span class="est-k"><span class="lang-plain">Biggest Wobble Factor</span><span class="lang-tech">Best Nuisance Pulls</span></span><span class="est-v small" id="sci-prof-pulls">—</span></div>
           </div>
           <div class="sci-prof-sliders" id="sci-prof-sliders"></div>
         </div>
 
         <div class="glass block" id="sci-top10-card">
           <div class="block-h">
-            <h2>Top 10 Open Particle-Physics Unknowns <span class="muted small">(48-SM GB10 Live Receipt)</span></h2>
-            <span class="muted small" id="sci-top10-meta">Click any row for exact controls &amp; provenance</span>
+            <h2><span class="lang-plain">Top 10 Unsolved Mysteries in Physics <span class="muted small">(Tested Live on GPU)</span></span><span class="lang-tech">Top 10 Open Particle-Physics Unknowns <span class="muted small">(48-SM GB10 Live Receipt)</span></span></h2>
+            <span class="muted small" id="sci-top10-meta"><span class="lang-plain">Click any row to see what we tested and the safety check</span><span class="lang-tech">Click any row for exact controls &amp; provenance</span></span>
           </div>
           <div tabindex="0" role="region" aria-labelledby="sci-top10-caption" class="sci-table-wrap">
             <table class="sci-table" id="sci-top10-table">
               <caption id="sci-top10-caption" class="vh">Top 10 live 48-SM Blackwell GB10 particle physics benchmark results</caption>
               <thead>
                 <tr>
-                  <th scope="col">Unknown</th>
-                  <th scope="col">Pure-OM Suite</th>
-                  <th scope="col">Live GB10 Scale</th>
-                  <th scope="col">Key Finding</th>
-                  <th scope="col">Negative Control</th>
+                  <th scope="col"><span class="lang-plain">Physics Mystery</span><span class="lang-tech">Unknown</span></th>
+                  <th scope="col"><span class="lang-plain">Program</span><span class="lang-tech">Pure-OM Suite</span></th>
+                  <th scope="col"><span class="lang-plain">Tests Run</span><span class="lang-tech">Live GB10 Scale</span></th>
+                  <th scope="col"><span class="lang-plain">What It Found</span><span class="lang-tech">Key Finding</span></th>
+                  <th scope="col"><span class="lang-plain">False-Alarm Check</span><span class="lang-tech">Negative Control</span></th>
                 </tr>
               </thead>
               <tbody id="sci-top10-body"></tbody>
@@ -693,73 +707,100 @@
       <aside class="col-side">
         <div class="glass side-card">
           <div class="block-h">
-            <h2>672-Byte <code>OMSC01</code> Capsule Verifier</h2>
+            <h2><span class="lang-plain">Tamper-Proof Science Receipt</span><span class="lang-tech">672-Byte <code>OMSC01</code> Capsule Verifier</span></h2>
             <span class="badge" id="sci-cap-rc">rc=0</span>
           </div>
-          <p class="muted small" style="margin:0 0 10px">Every discovery seals 10 cryptographic stages into a 672-byte Goldilocks (<code>2⁶⁴-2³²+1</code>) proof capsule. Try breaking it below.</p>
+          <p class="muted small" style="margin:0 0 10px"><span class="lang-plain">Every result is locked inside a tiny 672-byte digital wax seal covering all 10 steps from raw data to published proof. Click the red buttons below to try cheating — the verifier catches it instantly.</span><span class="lang-tech">Every discovery seals 10 cryptographic stages into a 672-byte Goldilocks (<code>2⁶⁴-2³²+1</code>) proof capsule. Try breaking it below.</span></p>
           <div class="field">
-            <label for="sci-capsule-select">Discovered <code>.omp</code> capsule</label>
+            <label for="sci-capsule-select"><span class="lang-plain">Choose a sealed receipt</span><span class="lang-tech">Discovered <code>.omp</code> capsule</span></label>
             <select id="sci-capsule-select"></select>
           </div>
           <div class="sci-fault-grid" role="group" aria-label="Capsule fault-injection controls">
-            <button type="button" class="btn btn-sm btn-primary sci-fault-btn" data-fault="clean">✓ Verify Clean</button>
-            <button type="button" class="btn btn-sm btn-danger sci-fault-btn" data-fault="tamper_bit">Flip 1 Bit (rc=61)</button>
-            <button type="button" class="btn btn-sm btn-ghost sci-fault-btn" data-fault="drop_neg_ctrl">Drop Neg Ctrl (rc=63)</button>
-            <button type="button" class="btn btn-sm btn-ghost sci-fault-btn" data-fault="inject_sorry">Inject sorry (rc=64)</button>
+            <button type="button" class="btn btn-sm btn-primary sci-fault-btn" data-fault="clean"><span class="lang-plain">✓ Check Authentic</span><span class="lang-tech">✓ Verify Clean</span></button>
+            <button type="button" class="btn btn-sm btn-danger sci-fault-btn" data-fault="tamper_bit"><span class="lang-plain">Alter 1 Bit (Catch Tamper)</span><span class="lang-tech">Flip 1 Bit (rc=61)</span></button>
+            <button type="button" class="btn btn-sm btn-ghost sci-fault-btn" data-fault="drop_neg_ctrl"><span class="lang-plain">Skip Safety Check</span><span class="lang-tech">Drop Neg Ctrl (rc=63)</span></button>
+            <button type="button" class="btn btn-sm btn-ghost sci-fault-btn" data-fault="inject_sorry"><span class="lang-plain">Fake a Math Proof</span><span class="lang-tech">Inject sorry (rc=64)</span></button>
           </div>
-          <div class="sci-cap-verdict" id="sci-cap-verdict" aria-live="polite">Verifying OMSC01 capsule…</div>
+          <div class="sci-cap-verdict" id="sci-cap-verdict" aria-live="polite">Checking receipt…</div>
           <div class="sci-cap-hashes mono small" id="sci-cap-hashes"></div>
           <ol class="sci-stage-list" id="sci-cap-stages" aria-label="10-stage capsule chain"></ol>
         </div>
 
         <div class="glass side-card">
           <div class="block-h">
-            <h2>Pure-OM Witness Output</h2>
+            <h2><span class="lang-plain">Live Verification Log</span><span class="lang-tech">Pure-OM Witness Output</span></h2>
             <span class="muted small" id="sci-run-status">ready</span>
           </div>
-          <pre class="term sci-term" id="sci-run-log" role="log" aria-label="Science witness execution log" tabindex="0">Click "Verify Pure-OM Witness" to compile &amp; run the pure seeded-OM-2 OMSC01 witness locally, or "Sync Live Spark 75M" to pull the latest 75M-event GB10 snapshot.</pre>
+          <pre class="term sci-term" id="sci-run-log" role="log" aria-label="Science witness execution log" tabindex="0">Click "Run Local Proof Check" to verify the receipt on your own computer, or "Pull Latest 75M Data" to fetch the newest live snapshot.</pre>
         </div>
       </aside>
     </div>
   </section>
 </main>
 
-<dialog id="science-help-dialog" class="ssh-dialog sci-dialog" aria-labelledby="science-help-title" closedby="any">
+<dialog id="science-help-dialog" class="ssh-dialog sci-dialog tut-dialog" aria-labelledby="science-help-title" closedby="any">
   <div class="ssh-dialog-head">
     <div>
-      <p class="eyebrow">Science Mode · Quick Start Guide</p>
-      <h1 id="science-help-title">How to Explore Real CERN Data in Omega Studio</h1>
+      <p class="eyebrow"><span class="lang-plain">Interactive Tutorial · Everyday Human Edition</span><span class="lang-tech">Omega Studio · Interactive Walkthrough &amp; Reference</span></p>
+      <h1 id="science-help-title"><span class="lang-plain">Welcome to Omega Studio — Step-by-Step Guide</span><span class="lang-tech">Omega Studio &amp; Science Mode Guided Walkthrough</span></h1>
     </div>
-    <button type="button" class="btn btn-ghost btn-sm" id="btn-sci-help-close">Close</button>
+    <div class="tut-head-actions">
+      <label class="pill pill-btn jargon-toggle" for="jargon-toggle-tut" title="Toggle between plain English and technical jargon">
+        <input type="checkbox" id="jargon-toggle-tut" switch aria-label="Show technical jargon in tutorial">
+        <span class="jargon-toggle-text"><span class="lang-plain">Plain English</span><span class="lang-tech">Tech Jargon</span></span>
+      </label>
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-sci-help-close">Close</button>
+    </div>
   </div>
-  <div class="ssh-dialog-body">
-    <section class="ssh-section">
-      <h2>What this unlocks</h2>
-      <p class="muted small">Instead of installing gigabytes of C++ ROOT, Python/uproot, Geant4, and CUDA drivers, Omega Studio's Science Mode connects directly to pure seeded-<code>OM-2</code> collider engines running on real CERN Open Data and 48-SM Blackwell GB10 silicon — with machine-checked Lean 4 proofs and tamper-evident 672-byte <code>OMSC01</code> receipts.</p>
+  <div class="ssh-dialog-body tut-body">
+    <nav class="tut-steps-nav" id="tut-steps-nav" aria-label="Tutorial chapters"></nav>
+
+    <section class="ssh-section tut-stage" id="tut-stage" aria-live="polite">
+      <div class="tut-stage-head">
+        <span class="qt-tag c1" id="tut-step-badge">Step 1 of 6</span>
+        <h2 id="tut-step-title">Welcome to Omega Studio</h2>
+      </div>
+      <p class="tut-step-lead" id="tut-step-lead"></p>
+      <div class="tut-analogy" id="tut-step-analogy"></div>
+      <ul class="tut-bullets" id="tut-step-bullets"></ul>
+      <div class="tut-action-row" id="tut-step-actions"></div>
     </section>
+
+    <div class="tut-pager">
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-tut-prev">← Previous</button>
+      <span class="muted small" id="tut-pager-status">Step 1 of 6</span>
+      <button type="button" class="btn btn-primary btn-sm" id="btn-tut-next">Next Step →</button>
+    </div>
+
     <section class="ssh-section">
-      <h2>Try a 1-Click Guided Walkthrough</h2>
+      <h2><span class="lang-plain">Quick 1-Click Live Demos</span><span class="lang-tech">Try a 1-Click Guided Walkthrough</span></h2>
       <div class="sci-help-examples">
         <button type="button" class="qt-card sci-help-try" data-try="higgs">
-          <span class="qt-tag c1">1 · Real Higgs 125 GeV</span>
-          <b>Inspect ATLAS H→4ℓ &amp; Drag Nuisance Sliders</b>
-          <small>Opens the real 13 TeV 4-lepton spectrum and stresses energy-scale uncertainty from 1.5% to 5%.</small>
+          <span class="qt-tag c1"><span class="lang-plain">1 · Real Higgs Discovery</span><span class="lang-tech">1 · Real Higgs 125 GeV</span></span>
+          <b><span class="lang-plain">See the Higgs Peak &amp; Shake the Sliders</span><span class="lang-tech">Inspect ATLAS H→4ℓ &amp; Drag Nuisance Sliders</span></b>
+          <small><span class="lang-plain">Opens real CERN atom-smasher data and cranks up measurement error to prove the Higgs signal survives.</span><span class="lang-tech">Opens the real 13 TeV 4-lepton spectrum and stresses energy-scale uncertainty from 1.5% to 5%.</span></small>
         </button>
         <button type="button" class="qt-card sci-help-try" data-try="cwola">
-          <span class="qt-tag c3">2 · Blind Anomaly Control</span>
-          <b>Toggle CWoLa Real Data vs +180 Injection</b>
-          <small>Watch the 2-fold out-of-fold anomaly hunter jump from 0 false discoveries to a 60.66σ detection at 250 GeV.</small>
+          <span class="qt-tag c3"><span class="lang-plain">2 · Catch a Hidden Signal</span><span class="lang-tech">2 · Blind Anomaly Control</span></span>
+          <b><span class="lang-plain">Real Data vs. Planted Mystery Signal</span><span class="lang-tech">Toggle CWoLa Real Data vs +180 Injection</span></b>
+          <small><span class="lang-plain">See the detector stay calm (0 false alarms) on normal data, then light up when we hide a synthetic particle inside.</span><span class="lang-tech">Watch the 2-fold out-of-fold anomaly hunter jump from 0 false discoveries to a 60.66σ detection at 250 GeV.</span></small>
         </button>
         <button type="button" class="qt-card sci-help-try" data-try="tamper">
-          <span class="qt-tag c4">3 · Tamper-Evident Science</span>
-          <b>Flip 1 Bit Inside the 672-Byte Proof Capsule</b>
-          <small>Flips a single bit at byte 192 and proves the Goldilocks verifier immediately rejects it with <code>ERR_TAMPER (rc=61)</code>.</small>
+          <span class="qt-tag c4"><span class="lang-plain">3 · Try Breaking a Receipt</span><span class="lang-tech">3 · Tamper-Evident Science</span></span>
+          <b><span class="lang-plain">Change 1 Bit &amp; Watch the Seal Catch It</span><span class="lang-tech">Flip 1 Bit Inside the 672-Byte Proof Capsule</span></b>
+          <small><span class="lang-plain">Flips a single 0 to a 1 inside the receipt and shows the built-in verifier reject the forgery immediately.</span><span class="lang-tech">Flips a single bit at byte 192 and proves the Goldilocks verifier immediately rejects it with <code>ERR_TAMPER (rc=61)</code>.</span></small>
         </button>
       </div>
     </section>
+
+    <details class="qt-guide tut-glossary">
+      <summary><span class="lang-plain">Everyday Translator (Plain English ↔ Technical Terms)</span><span class="lang-tech">Jargon Reference (Technical Terms ↔ Plain English)</span></summary>
+      <div class="tut-glossary-grid" id="tut-glossary-grid"></div>
+    </details>
+
     <section class="ssh-section">
-      <h2>Keyboard &amp; Mouse Tips</h2>
-      <p class="muted small">All controls are mouse-first with clickable buttons and sliders. Press <kbd>Esc</kbd> or click outside this dialog anytime to close it, and press <kbd>?</kbd> while in Science Mode to reopen this guide.</p>
+      <h2><span class="lang-plain">Helpful Shortcuts</span><span class="lang-tech">Keyboard &amp; Mouse Tips</span></h2>
+      <p class="muted small"><span class="lang-plain">Everything here works by clicking with your mouse. Press <kbd>Esc</kbd> or click outside this window to close it, and press <kbd>?</kbd> anywhere in Omega Studio to reopen this tutorial.</span><span class="lang-tech">All controls are mouse-first with clickable buttons and sliders. Press <kbd>Esc</kbd> or click outside this dialog anytime to close it, and press <kbd>?</kbd> anywhere in Studio to reopen this guide.</span></p>
     </section>
   </div>
 </dialog>
