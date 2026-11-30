@@ -34,6 +34,7 @@ from distill import pipeline as distill_pipeline  # noqa: E402
 from distill import teachers as distill_teachers  # noqa: E402
 from distill import verifiers as distill_verifiers  # noqa: E402
 import runtime as sovereign_runtime  # noqa: E402
+import science as studio_science  # noqa: E402
 import commons as sovereign_commons  # noqa: E402
 import spiral as studio_spiral  # noqa: E402
 import ssh_remote  # noqa: E402
@@ -419,6 +420,13 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, studio_spiral.list_presets_and_pillars())
             return
 
+        if path == "/api/science/overview":
+            try:
+                self._send_json(HTTPStatus.OK, studio_science.get_science_overview())
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
         if path == "/api/runtime/locks":
             try:
                 res = _run_eight_pillar_locks(self.server.manager.bin_dir, self.server.manager.root)
@@ -721,6 +729,51 @@ class StudioHandler(BaseHTTPRequestHandler):
 
         if path == "/api/spiral/presets":
             self._send_json(HTTPStatus.OK, studio_spiral.list_presets_and_pillars())
+            return
+
+        if path == "/api/science/profile":
+            try:
+                res = studio_science.profile_likelihood_4d(
+                    obs=float(body.get("obs", 36.0)),
+                    bg=float(body.get("bg", 16.0)),
+                    sigma_lumi=float(body.get("sigma_lumi", 0.025)),
+                    sigma_escale=float(body.get("sigma_escale", 0.015)),
+                    sigma_res=float(body.get("sigma_res", 0.020)),
+                    sigma_slope=float(body.get("sigma_slope", 0.030)),
+                )
+                self._send_json(HTTPStatus.OK, res)
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/science/verify-capsule":
+            try:
+                res = studio_science.verify_capsule_request(
+                    capsule_id=body.get("capsule_id"),
+                    fault=str(body.get("fault", "clean")),
+                )
+                self._send_json(HTTPStatus.OK, res)
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/science/run":
+            try:
+                res = studio_science.run_science_action(
+                    action=str(body.get("action", "verify_local")),
+                    capsule_id=str(body.get("capsule_id", "cern_open_discovery")),
+                )
+                status = HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST
+                self._send_json(status, res)
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/science/overview":
+            try:
+                self._send_json(HTTPStatus.OK, studio_science.get_science_overview())
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
         if path == "/api/runtime/locks":
