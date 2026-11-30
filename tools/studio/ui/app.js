@@ -3685,7 +3685,7 @@
     doneRuns.forEach((r) => {
       const opt = document.createElement("option");
       opt.value = r.run_id;
-      const nStr = typeof r.strand_count === "number" ? r.strand_count : ((r.strands || (r.spec && r.spec.strands) || []).length);
+      const nStr = typeof r.strands_count === "number" ? r.strands_count : (typeof r.strand_count === "number" ? r.strand_count : ((r.strands || (r.spec && r.spec.strands) || []).length));
       opt.textContent = `${r.name || r.run_id} (${nStr} strands)`;
       sel.appendChild(opt);
     });
@@ -3968,7 +3968,7 @@
     const res = await api(`/api/chains/${encodeURIComponent(rid)}/sample`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, n_tokens: 64, temp_milli: 350, seed: 42 }),
+      body: JSON.stringify({ prompt, n_tokens: 110, temp_milli: 100, seed: 42, spclip_mode: 1 }),
     });
     if (!res.ok) {
       if (out) out.textContent = res.error || "Sampling failed.";
