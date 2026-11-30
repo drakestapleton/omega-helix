@@ -1288,6 +1288,126 @@ class StudioTestCase(unittest.TestCase):
                 srv.server_close()
                 th.join(timeout=3.0)
 
+    def test_conversational_agent_raw_omtn01_droids_and_trainable_cern_strands(self) -> None:
+        import agent_droids as studio_agent
+        import science as studio_science
+
+        # 1. All 4 CERN Science presets prepare real ollm-waldo-verified OpenWALDO exports
+        for pid in studio_science.SCIENCE_PRESET_IDS:
+            insp = studio_catalog.inspect_dataset(preset=pid)
+            self.assertTrue(insp["ok"], f"inspect failed for {pid}: {insp}")
+            self.assertGreater(insp["total_docs"], 0)
+            prep = studio_catalog.prepare_local_dataset(
+                pid,
+                self.tmp_root / f"prep_{pid}",
+                name=pid,
+                ollm_waldo=self.bins["ollm_waldo"],
+            )
+            self.assertTrue(prep["ok"], f"prepare failed for {pid}: {prep}")
+            self.assertTrue(prep["waldo_summary"].startswith("W "), prep["waldo_summary"])
+
+        # 2. Raw 128-byte OMTN01 tensor tamper control (fail-closed rc=61)
+        raw_t = studio_agent.encode_omtn01_intent(
+            flags=1,
+            domain_mask=studio_agent.DOM_SCIENCE,
+            vec16=[0.2, 0.2, 1.0, 0.2, 1.0, 0.9, 0.8, 0.7, 0.0, 0.1, 0.1, 0.0, 0.3, 0.2, 0.1, 1.0],
+            ctrl8=[0, 2, 4, 4, 0, 0, 0, 0],
+        )
+        self.assertEqual(len(raw_t), 128)
+        dec = studio_agent.decode_omtn01_intent(raw_t)
+        self.assertEqual(dec["magic"], "OMTN01")
+        tampered = bytearray(raw_t)
+        tampered[40] ^= 1
+        with self.assertRaises(ValueError) as cm:
+            studio_agent.decode_omtn01_intent(bytes(tampered))
+        self.assertIn("rc=61", str(cm.exception))
+
+        # 3. End-to-end HTTP: Agent chat -> raw OMTN01 -> Droids train real CERN strands -> reset memory
+        old_state = os.environ.get("OMEGA_STUDIO_STATE_DIR")
+        os.environ["OMEGA_STUDIO_STATE_DIR"] = str(self.tmp_root / "agent_state")
+        try:
+            with tempfile.TemporaryDirectory(prefix="helix-agent-cern-") as td:
+                srv = studio_server.create_server(host="127.0.0.1", port=0, workspace_dir=Path(td) / "runs", bin_dir=self.bin_dir)
+                port = srv.server_address[1]
+                th = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
+                th.start()
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/agent/state", timeout=5.0) as resp:
+                        st = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(st["ok"])
+                    self.assertEqual(len(st["science_summary"]["presets"]), 4)
+
+                    chat_req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/agent/chat",
+                        data=json.dumps({"message": "Train a fast nano 2 strand CERN physics model", "auto_pilot": False}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(chat_req, timeout=8.0) as resp:
+                        chat = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(chat["ok"])
+                    self.assertEqual(chat["mode"], "plan")
+                    plan = chat["plan"]
+                    self.assertEqual(plan["omtn01_in"]["bytes"], 128)
+                    self.assertEqual(plan["omtn01_ack"]["bytes"], 64)
+                    self.assertTrue(plan["includes_cern_science"])
+                    self.assertEqual(len(plan["spec"]["strands"]), 2)
+                    self.assertIn("cern-science", chat["profile"]["preferred_domains"])
+
+                    spec = dict(plan["spec"])
+                    spec["base_steps"] = 4
+                    for s in spec["strands"]:
+                        s["steps"] = 3
+                    exec_req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/agent/execute",
+                        data=json.dumps({"omtn01_hex": plan["omtn01_in"]["raw_hex"], "spec": spec}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(exec_req, timeout=8.0) as resp:
+                        ex = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(ex["ok"])
+                    rid = ex["run_id"]
+                    deadline = time.monotonic() + 25.0
+                    status = "running"
+                    rdoc: dict = {}
+                    while time.monotonic() < deadline:
+                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/chains/{rid}", timeout=5.0) as resp:
+                            rdoc = json.loads(resp.read().decode("utf-8"))["run"]
+                        status = rdoc["status"]
+                        if status in ("done", "error", "stopped"):
+                            break
+                        time.sleep(0.15)
+                    self.assertEqual(status, "done", rdoc.get("error"))
+                    self.assertEqual(len(rdoc["strands"]), 2)
+
+                    rst_req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/agent/profile",
+                        data=json.dumps({"action": "reset"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(rst_req, timeout=5.0) as resp:
+                        rst = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(rst["ok"])
+                    self.assertEqual(rst["profile"]["preferred_domains"], [])
+
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5.0) as resp:
+                        html = resp.read().decode("utf-8")
+                    self.assertIn('id="conv-studio"', html)
+                    self.assertIn('id="btn-tinkerer-mode"', html)
+                    self.assertIn('id="tinkerer-workbench"', html)
+                    self.assertIn('id="omtn-bars"', html)
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+                    th.join(timeout=3.0)
+        finally:
+            if old_state is None:
+                os.environ.pop("OMEGA_STUDIO_STATE_DIR", None)
+            else:
+                os.environ["OMEGA_STUDIO_STATE_DIR"] = old_state
+
 
 if __name__ == "__main__":
     unittest.main()

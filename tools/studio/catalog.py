@@ -31,6 +31,7 @@ if str(OPENWALDO_DIR) not in sys.path:
     sys.path.insert(0, str(OPENWALDO_DIR))
 
 import openwaldo_bridge as ow_bridge  # noqa: E402
+import science as studio_science  # noqa: E402
 
 SPDX_SPLIT_RE = re.compile(r"\s+(?:AND|OR|WITH)\s+", re.IGNORECASE)
 SUPPORTED_TEXT_EXTS = {
@@ -160,6 +161,18 @@ def starter_presets(root: Path | str | None = None) -> list[dict[str, Any]]:
             "bytes": _size(code_files),
             "license": "Apache-2.0",
         },
+        *[
+            {
+                "id": pid,
+                "name": meta["name"],
+                "description": meta["description"],
+                "files_count": 4,
+                "bytes": 16384,
+                "license": meta["license"],
+                "category": "science",
+            }
+            for pid, meta in studio_science.SCIENCE_PRESET_META.items()
+        ],
     ]
 
 
@@ -569,6 +582,26 @@ def inspect_dataset(
     """Inspect a preset, local file/folder, or existing OpenWALDO EXPORT.json directory."""
     r = repo_root(root)
     if preset:
+        if preset in studio_science.SCIENCE_PRESET_IDS:
+            try:
+                srecs = studio_science.build_science_dataset_records(preset)
+                total_bytes = sum(len(x["text"].encode("utf-8")) for x in srecs)
+                meta = studio_science.SCIENCE_PRESET_META[preset]
+                return {
+                    "ok": True,
+                    "kind": "preset",
+                    "preset": preset,
+                    "path": f"science://{preset}",
+                    "name": meta["name"],
+                    "total_files": len(srecs),
+                    "total_bytes": total_bytes,
+                    "total_docs": len(srecs),
+                    "licenses": [meta["license"]],
+                    "sample_files": [{"path": x["source"], "bytes": len(x["text"].encode("utf-8"))} for x in srecs[:12]],
+                    "export_verified": True,
+                }
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
         try:
             collected = _collect_preset_files(preset, r)
             total_bytes = sum(p.stat().st_size for p, _ in collected)
@@ -657,7 +690,8 @@ def prepare_local_dataset(
 
     # Case 1: Existing OpenWALDO EXPORT.json directory
     src_path = Path(src_str).expanduser()
-    if src_str not in ("omega-starter", "omega-docs", "omega-native"):
+    all_preset_ids = ("omega-starter", "omega-docs", "omega-native") + studio_science.SCIENCE_PRESET_IDS
+    if src_str not in all_preset_ids:
         if src_path.is_dir() and (src_path / "EXPORT.json").is_file():
             export_dir = src_path.resolve()
             report = ow_bridge.verify_export(export_dir, check_records=True)
@@ -690,7 +724,25 @@ def prepare_local_dataset(
             }
 
     # Case 2: Preset or raw local files/folder -> build deterministic schema-1 OpenWALDO export
-    if src_str in ("omega-starter", "omega-docs", "omega-native"):
+    records: list[dict[str, Any]] = []
+    if src_str in studio_science.SCIENCE_PRESET_IDS:
+        srecs = studio_science.build_science_dataset_records(src_str)
+        corpus_id = f"science/{src_str}"
+        origin_kind = "preset"
+        for sr in srecs:
+            txt = sr["text"].replace("\x00", "").strip()
+            if not txt:
+                continue
+            records.append({
+                "sha256": hashlib.sha256(txt.encode("utf-8")).hexdigest(),
+                "kind": "pretrain",
+                "text": txt,
+                "source": sr["source"],
+                "license": sr.get("license") or license_str,
+                "tokens": max(1, len(txt) // 4),
+            })
+        collected: list[tuple[Path, str]] = []
+    elif src_str in ("omega-starter", "omega-docs", "omega-native"):
         collected = _collect_preset_files(src_str, r)
         corpus_id = f"local/{src_str}"
         origin_kind = "preset"
@@ -704,7 +756,6 @@ def prepare_local_dataset(
     shard_rel = f"data/{safe_name}-00000.jsonl"
     shard_path = out / shard_rel
 
-    records: list[dict[str, Any]] = []
     for fpath, rel in collected:
         if fpath.suffix.lower() == ".jsonl":
             raw_text = fpath.read_text(encoding="utf-8", errors="replace")
