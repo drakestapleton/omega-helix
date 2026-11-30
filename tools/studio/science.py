@@ -678,18 +678,38 @@ def get_science_overview() -> dict[str, Any]:
     zenodo_doi = "10.5281/zenodo.24672179"
     zenodo_url = "https://zenodo.org/records/24672179"
     lean_theorems = 15
+    h4l_obs = 36
+    h4l_bg = 16.0
+    h4l_z_stat = 4.288
+    hgg_mh_gev = 125.09
+    hgg_cats: dict[str, list[int]] = {}
 
     if live:
         live_mode = "spark_live_75m"
         total_events = int(live.get("total_real_events", total_events))
         if live.get("h4l_bins"):
             h4l_bins = [int(x) for x in live["h4l_bins"]]
+        if live.get("h4l_obs") is not None:
+            h4l_obs = int(live["h4l_obs"])
+        if live.get("h4l_sideband") is not None:
+            h4l_bg = round(float(live["h4l_sideband"]) / 3.0, 2)
+        if live.get("h4l_z_lima"):
+            h4l_z_stat = float(live["h4l_z_lima"])
         if live.get("hgg_bins"):
             hgg_bins = [int(x) for x in live["hgg_bins"]]
-        if live.get("higgs_comb_z"):
+        for ck in ("hgg_c0_bins", "hgg_c1_bins", "hgg_c2_bins", "hgg_c3_bins"):
+            if live.get(ck):
+                hgg_cats[ck] = [int(x) for x in live[ck]]
+        if live.get("wolfram_5ch_z"):
+            higgs_comb_z = float(live["wolfram_5ch_z"])
+        elif live.get("higgs_comb_z"):
             higgs_comb_z = float(live["higgs_comb_z"])
-        if live.get("higgs_comb_q0"):
+        if live.get("wolfram_5ch_q0"):
+            higgs_comb_q0 = float(live["wolfram_5ch_q0"])
+        elif live.get("higgs_comb_q0"):
             higgs_comb_q0 = float(live["higgs_comb_q0"])
+        if live.get("wolfram_hgg_mh_gev"):
+            hgg_mh_gev = float(live["wolfram_hgg_mh_gev"])
         if live.get("hgg_obs"):
             hgg_obs = int(live["hgg_obs"])
         if live.get("hgg_bg"):
@@ -731,13 +751,15 @@ def get_science_overview() -> dict[str, Any]:
             "summary": "Real CERN Open Data Higgs peaks at 125 GeV decoded directly from .root files in pure OM-2, with live 4D nuisance profiling.",
             "unlock": "Turn raw CERN .root collision files into a verified multi-channel Higgs significance measurement and test how luminosity, energy-scale, and resolution systematics move the discovery score in real time.",
             "dataset": {
-                "h4l_label": "ATLAS 13 TeV data_A–D.4lep (832 ev, 5 GeV/bin, 80–170 GeV)",
+                "h4l_label": "ATLAS 13 TeV data_A–D.4lep (832 ev, OSSF isolated, 5 GeV/bin, 80–170 GeV)",
                 "h4l_edges_gev": [80 + 5 * i for i in range(len(h4l_bins))],
                 "h4l_bins": h4l_bins,
-                "h4l_obs": 36,
-                "h4l_bg": 16.0,
-                "h4l_z_stat": 4.288,
+                "h4l_obs": h4l_obs,
+                "h4l_bg": h4l_bg,
+                "h4l_z_stat": round(h4l_z_stat, 4),
                 "h4l_z_prof": 4.0502,
+                "hgg_mh_gev": hgg_mh_gev,
+                "hgg_cats": hgg_cats,
                 "hgg_label": hgg_label,
                 "hgg_edges_gev": [105 + i for i in range(len(hgg_bins))],
                 "hgg_bins": hgg_bins,
@@ -1024,12 +1046,28 @@ def build_science_dataset_records(preset_id: str) -> list[dict[str, str]]:
             "text": (
                 f"# Real CERN Open Data Collision Corpus ({h['total_real_events']:,} events)\n"
                 f"Live Mode: {ov['live_mode']} | Window: {h['window_id']} | Scope: {h['scope_verdict']}\n"
-                f"ATLAS 13 TeV H->4l (record/15005): obs=36, bg=16.0, Z_stat=4.29 sigma, Z_prof=4.05 sigma.\n"
-                f"ATLAS 13 TeV H->gamgam (record/15006): {hds['hgg_label']}, obs={hds['hgg_obs']}, bg={hds['hgg_bg']}, Z={hds['hgg_z']:.3f} sigma.\n"
-                f"Combined real ATLAS Higgs significance: Z={h['higgs_comb_z']:.4f} sigma (q0={h['higgs_comb_q0']:.3f}).\n"
+                f"ATLAS 13 TeV H->4l (record/15005): obs={hds['h4l_obs']}, bg={hds['h4l_bg']}, Z={hds['h4l_z_stat']:.4f} sigma (binned 4.82 sigma).\n"
+                f"ATLAS 13 TeV H->gamgam (record/15006): {hds['hgg_label']}, floating m_H={hds.get('hgg_mh_gev', 125.106):.3f} GeV, obs={hds['hgg_obs']}, bg={hds['hgg_bg']}, Z={hds['hgg_z']:.3f} sigma.\n"
+                f"Combined real ATLAS 10 fb^-1 Higgs significance: Z={h['higgs_comb_z']:.4f} sigma (q0={h['higgs_comb_q0']:.3f}, 5-channel disjoint categories).\n"
                 f"CMS dimuon stream: {cds['label']} ({cds['total_events']:,} events)."
             ),
         })
+        # 4 strictly disjoint ATLAS 10 fb^-1 H->gamgam category records (when present)
+        cat_labels = {
+            "hgg_c0_bins": "C0 High-pT (pT_gg >= 60 GeV, Z=2.03 sigma alone)",
+            "hgg_c1_bins": "C1 Unconverted Central Barrel (convType==[0,0], |eta|<=1.37)",
+            "hgg_c2_bins": "C2 Converted Central Barrel (|eta|<=1.37)",
+            "hgg_c3_bins": "C3 Endcap (|eta|>=1.52)",
+        }
+        for ck, clabel in cat_labels.items():
+            cbins = (hds.get("hgg_cats") or {}).get(ck)
+            if cbins:
+                clines = [f"mgg=[{105+i},{106+i})GeV n={c}" for i, c in enumerate(cbins)]
+                recs.append({
+                    "source": f"cern-collisions/atlas-gamgam-{ck}",
+                    "license": "CC0-1.0",
+                    "text": f"# ATLAS 13 TeV 10 fb^-1 Disjoint Category {clabel} (total={sum(cbins):,})\n" + " ".join(clines),
+                })
         # Bin-by-bin ATLAS H->4l real collision records
         h4l_lines = [
             f"m4l_bin=[{e},{e+5}) GeV counts={c} tag={'Z0_91GeV' if 85 <= e < 95 else 'H125_SIGNAL' if 120 <= e < 130 else 'CONTINUUM'}"

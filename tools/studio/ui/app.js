@@ -3685,7 +3685,8 @@
     doneRuns.forEach((r) => {
       const opt = document.createElement("option");
       opt.value = r.run_id;
-      opt.textContent = `${r.name || r.run_id} (${(r.strands || []).length} strands)`;
+      const nStr = typeof r.strand_count === "number" ? r.strand_count : ((r.strands || (r.spec && r.spec.strands) || []).length);
+      opt.textContent = `${r.name || r.run_id} (${nStr} strands)`;
       sel.appendChild(opt);
     });
     if (prev && doneRuns.some((r) => r.run_id === prev)) sel.value = prev;
@@ -3924,7 +3925,8 @@
           renderCanvasLoss(agentState.canvasLoss);
           if ($("canvas-run-meta")) $("canvas-run-meta").textContent = `step ${d.step} · loss ${d.loss.toFixed(4)}`;
         } else if (d.kind === "stage") {
-          if ($("canvas-run-meta")) $("canvas-run-meta").textContent = `${d.stage} (${d.status})`;
+          const stTxt = d.status || d.state || "active";
+          if ($("canvas-run-meta")) $("canvas-run-meta").textContent = `${d.stage || "forging"} · ${stTxt}`;
         } else if (d.kind === "done") {
           es.close();
           agentState.canvasEs = null;
@@ -3966,7 +3968,7 @@
     const res = await api(`/api/chains/${encodeURIComponent(rid)}/sample`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, n_tokens: 48, temp_milli: 700, seed: 42 }),
+      body: JSON.stringify({ prompt, n_tokens: 64, temp_milli: 350, seed: 42 }),
     });
     if (!res.ok) {
       if (out) out.textContent = res.error || "Sampling failed.";
