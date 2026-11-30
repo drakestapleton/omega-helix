@@ -3690,6 +3690,31 @@
       sel.appendChild(opt);
     });
     if (prev && doneRuns.some((r) => r.run_id === prev)) sel.value = prev;
+    syncCanvasStrandSelect(sel.value);
+  }
+
+  async function syncCanvasStrandSelect(runId) {
+    const ssel = $("canvas-strand-select");
+    if (!ssel) return;
+    const prev = ssel.value;
+    ssel.replaceChildren();
+    const oAll = document.createElement("option");
+    oAll.value = "all";
+    oAll.textContent = "All Strands (spclip)";
+    ssel.appendChild(oAll);
+    if (!runId) return;
+    try {
+      const d = await api(`/api/chains/${encodeURIComponent(runId)}`);
+      const strands = (d && d.spec && Array.isArray(d.spec.strands)) ? d.spec.strands : [];
+      agentState.canvasRunStrands = strands;
+      strands.forEach((s) => {
+        const opt = document.createElement("option");
+        opt.value = s.id;
+        opt.textContent = `Solo: ${s.name || s.id}`;
+        ssel.appendChild(opt);
+      });
+      if (prev && Array.from(ssel.options).some((o) => o.value === prev)) ssel.value = prev;
+    } catch {}
   }
 
   function appendConvMessage(role, text, opts = {}) {
@@ -3852,6 +3877,13 @@
   async function sendAgentMessage(text) {
     const clean = String(text || "").trim();
     if (!clean) return;
+    const starters = $("conv-starters");
+    if (starters) starters.classList.add("is-compact");
+    const dock = $("conv-chat-dock");
+    if (dock && dock.hidden) {
+      dock.hidden = false;
+      if ($("btn-conv-fab")) $("btn-conv-fab").setAttribute("aria-expanded", "true");
+    }
     appendConvMessage("user", clean);
     const inp = $("conv-input");
     if (inp) inp.value = "";
@@ -3957,6 +3989,7 @@
 
   async function runCanvasSample() {
     const rid = ($("canvas-run-select") && $("canvas-run-select").value) || "";
+    const focusStrand = ($("canvas-strand-select") && $("canvas-strand-select").value) || "all";
     const prompt = ($("canvas-test-prompt") && $("canvas-test-prompt").value) || "fn main";
     const out = $("canvas-test-out");
     if (!rid) {
@@ -3965,10 +3998,16 @@
       return;
     }
     if (out) out.textContent = "Sampling trained strands…";
+    const payload = { prompt, n_tokens: 110, temp_milli: 80, seed: 42, spclip_mode: 1 };
+    if (focusStrand && focusStrand !== "all" && Array.isArray(agentState.canvasRunStrands) && agentState.canvasRunStrands.length) {
+      const wmap = {};
+      agentState.canvasRunStrands.forEach((s) => { wmap[s.id] = (s.id === focusStrand) ? 1000 : 0; });
+      payload.strand_weights = wmap;
+    }
     const res = await api(`/api/chains/${encodeURIComponent(rid)}/sample`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, n_tokens: 110, temp_milli: 100, seed: 42, spclip_mode: 1 }),
+      body: JSON.stringify(payload),
     });
     if (!res.ok) {
       if (out) out.textContent = res.error || "Sampling failed.";
@@ -3980,6 +4019,18 @@
   }
 
   function bindAgentEvents() {
+    const fabBtn = $("btn-conv-fab");
+    const dock = $("conv-chat-dock");
+    const closeBtn = $("btn-conv-close");
+    const setChatDockOpen = (open) => {
+      if (!dock) return;
+      dock.hidden = !open;
+      if (fabBtn) fabBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open && $("conv-input")) $("conv-input").focus();
+    };
+    if (fabBtn) fabBtn.addEventListener("click", () => { sfx.tap(); setChatDockOpen(dock ? dock.hidden : true); });
+    if (closeBtn) closeBtn.addEventListener("click", () => { sfx.tap(); setChatDockOpen(false); });
+
     const tinkBtn = $("btn-tinkerer-mode");
     if (tinkBtn) tinkBtn.addEventListener("click", () => { sfx.tap(); setTinkererMode(!agentState.tinkererMode); });
     const backBtn = $("btn-back-to-agent");
@@ -4003,6 +4054,8 @@
         sfx.tap();
         const box = $("conv-messages");
         if (box) box.replaceChildren();
+        const starters = $("conv-starters");
+        if (starters) starters.classList.remove("is-compact");
         loadAgentState();
       });
     }
@@ -4031,6 +4084,8 @@
     }
     const testBtn = $("btn-canvas-test");
     if (testBtn) testBtn.addEventListener("click", () => { sfx.tap(); runCanvasSample(); });
+    const runSel = $("canvas-run-select");
+    if (runSel) runSel.addEventListener("change", () => { syncCanvasStrandSelect(runSel.value); });
 
     const omClean = $("btn-canvas-omsc-clean");
     if (omClean) {

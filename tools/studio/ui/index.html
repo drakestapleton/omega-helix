@@ -100,13 +100,72 @@
 </header>
 
 <main id="main" tabindex="-1">
-  <!-- ============ PRIMARY VIEW: TAB-FREE CONVERSATIONAL LOCAL AI AGENT + RAW-TENSOR DROID CANVAS ============ -->
-  <section class="conv-studio" id="conv-studio" aria-label="Conversational Omega Studio">
-    <div class="conv-main glass">
+  <!-- ============ PRIMARY VIEW: 50/50 SINGLE-VIEWPORT SPLIT (LEFT METRICS / RIGHT MODEL CHAT) + FLOATING LOCAL AI AGENT ============ -->
+  <section class="conv-studio" id="conv-studio" aria-label="Omega Studio Main Stage">
+    <div class="conv-canvas" aria-label="50/50 Split: Left Metrics & Right Trained Model Chat">
+      <div class="canvas-metrics-col">
+        <div class="glass canvas-card canvas-card-compact">
+          <div class="block-h">
+            <h2><span class="lang-plain">Live Droid Training</span><span class="lang-tech">Live Droid Forge &amp; Loss</span></h2>
+            <div style="display:flex;align-items:center;gap:6px">
+              <span class="muted small mono" id="canvas-run-meta">idle</span>
+              <button type="button" class="btn btn-sm btn-danger" id="btn-canvas-stop" disabled><svg class="ic"><use href="#i-stop"/></svg>Stop</button>
+              <button type="button" class="btn btn-sm btn-ghost" id="btn-canvas-open-tinkerer"><svg class="ic"><use href="#i-wrench"/></svg>Tinkerer</button>
+            </div>
+          </div>
+          <svg id="canvas-loss-svg" viewBox="0 0 420 128" role="img" aria-labelledby="canvas-loss-title"><title id="canvas-loss-title">Live Droid training loss curve</title></svg>
+        </div>
+
+        <div class="glass canvas-card canvas-card-compact">
+          <div class="block-h">
+            <h2><span class="lang-plain">Raw Tensor Bus to Droids</span><span class="lang-tech">Raw <code>OMTN01</code> Tensor Bus</span></h2>
+            <span class="badge" id="omtn-status-badge">idle · 128 B</span>
+          </div>
+          <div class="omtn-bars" id="omtn-bars" aria-label="16-dimensional OMTN01 float32 intent tensor"></div>
+          <div class="omtn-hex mono small" id="omtn-hex">Waiting for Local AI Agent to compile first OMTN01 intent tensor…</div>
+        </div>
+
+        <div class="glass canvas-card canvas-cern-bar">
+          <div class="block-h">
+            <h2><span class="lang-plain">Trainable CERN Physics Strands</span><span class="lang-tech">Trainable CERN Science Strands</span></h2>
+            <span class="badge sci-b-mode" id="canvas-cern-badge">CERN Live</span>
+          </div>
+          <div class="canvas-strand-pills" id="canvas-cern-strands" role="group" aria-label="Trainable CERN specialist strand datasets"></div>
+          <div class="canvas-cern-actions">
+            <button type="button" class="btn btn-sm btn-ghost" id="btn-canvas-omsc-clean">✓ Verify OMSC01</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="btn-canvas-omsc-tamper">Flip 1 Bit (rc=61)</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="btn-canvas-sync-spark"><svg class="ic"><use href="#i-sync"/></svg>Sync Spark</button>
+          </div>
+          <div class="mono small muted" id="canvas-omsc-out" style="margin-top:6px"></div>
+          <span class="vh" id="canvas-cern-meta">SHA-256 verified OpenWALDO strand datasets built from live CERN Open Data.</span>
+        </div>
+      </div>
+
+      <div class="glass canvas-card canvas-test-card" id="canvas-test-card">
+        <div class="block-h">
+          <h2><span class="lang-plain">Test Your Trained Model</span><span class="lang-tech">Instant Strand Playground</span></h2>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <select id="canvas-run-select" aria-label="Select forged model to test"><option value="">— train a model first —</option></select>
+            <select id="canvas-strand-select" aria-label="Choose braided spclip or solo specialist strand"><option value="all">All Strands (spclip)</option></select>
+          </div>
+        </div>
+        <div class="out canvas-test-out" id="canvas-test-out" aria-live="polite"><span class="muted small">Once the Droids finish a run, test your braided strands or solo specialists right here.</span></div>
+        <div class="inline canvas-test-composer">
+          <input id="canvas-test-prompt" type="text" value="Q: What Higgs boson mass and discovery significance did ATLAS 13 TeV measure? A:" placeholder="Ask your trained strands anything…" autocomplete="off" spellcheck="false">
+          <button type="button" class="btn btn-primary" id="btn-canvas-test"><svg class="ic"><use href="#i-play"/></svg>Test</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Bottom-Right Local AI Agent Chat Drawer & Launcher Pill -->
+    <div class="conv-main glass conv-chat-dock" id="conv-chat-dock" role="dialog" aria-label="Local AI Agent Chat" hidden>
       <div class="conv-head">
-        <div>
-          <p class="eyebrow"><span class="lang-plain">Private Local AI Agent · Raw-Tensor Droids · Zero Tracking</span><span class="lang-tech">Local AI Agent ↔ Raw-Tensor (OMTN01) Omega Droids · Zero Telemetry</span></p>
-          <h1 class="conv-title"><span class="lang-plain">Tell your Local AI Agent what you want — <span class="grad">the Droids handle training</span></span><span class="lang-tech">Direct raw-tensor Omega Droids via your <span class="grad">Local AI Agent</span></span></h1>
+        <div class="conv-head-top">
+          <div>
+            <p class="eyebrow"><span class="lang-plain">Private Local AI Agent · Raw-Tensor Droids</span><span class="lang-tech">Local AI Agent ↔ Raw-Tensor (OMTN01) Droids</span></p>
+            <h1 class="conv-title"><span class="lang-plain">Ask your <span class="grad">Local AI Agent</span></span><span class="lang-tech"><span class="grad">Local AI Agent</span> → OMTN01 Droids</span></h1>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-conv-close" aria-label="Minimize Local AI Agent chat">✕</button>
         </div>
         <div class="conv-head-actions">
           <span class="badge" id="agent-status-pill">Local Agent: probing…</span>
@@ -124,61 +183,15 @@
 
       <form class="conv-composer" id="conv-form">
         <label for="conv-input" class="vh">Tell your Local AI Agent what you want to train</label>
-        <input id="conv-input" type="text" placeholder="Tell your Local AI Agent what you want to train (e.g. 'Train CERN physics strands' or paste /path/to/folder)…" autocomplete="off" spellcheck="false">
+        <input id="conv-input" type="text" placeholder="Tell your Local AI Agent what to train…" autocomplete="off" spellcheck="false">
         <button type="submit" class="btn btn-primary" id="btn-conv-send"><svg class="ic"><use href="#i-send"/></svg>Send</button>
       </form>
     </div>
 
-    <aside class="conv-canvas" aria-label="Live Raw-Tensor Droid Canvas">
-      <div class="glass canvas-card">
-        <div class="block-h">
-          <h2><span class="lang-plain">Raw Tensor Bus to Droids</span><span class="lang-tech">Raw <code>OMTN01</code> Tensor Bus</span></h2>
-          <span class="badge" id="omtn-status-badge">idle · 128 B</span>
-        </div>
-        <p class="muted small" style="margin:0 0 8px"><span class="lang-plain">Droids speak <b>only raw numbers (tensors)</b> — never English. Your Local AI Agent translates your goal into a 128-byte binary tensor and sends it directly to the Curator, Forge, and Verifier Droids.</span><span class="lang-tech">Droids speak <b>only raw binary tensors</b> (zero English). Your Local AI Agent encodes intent into a 128-byte <code>OMTN01</code> vector + SHA-256 tag for Curator, Forge, and Verifier Droids.</span></p>
-        <div class="omtn-bars" id="omtn-bars" aria-label="16-dimensional OMTN01 float32 intent tensor"></div>
-        <div class="omtn-hex mono small" id="omtn-hex">Waiting for Local AI Agent to compile first OMTN01 intent tensor…</div>
-      </div>
-
-      <div class="glass canvas-card">
-        <div class="block-h">
-          <h2><span class="lang-plain">Live Droid Training</span><span class="lang-tech">Live Droid Forge &amp; Loss</span></h2>
-          <span class="muted small mono" id="canvas-run-meta">idle</span>
-        </div>
-        <svg id="canvas-loss-svg" viewBox="0 0 420 128" role="img" aria-labelledby="canvas-loss-title"><title id="canvas-loss-title">Live Droid training loss curve</title></svg>
-        <div class="canvas-run-actions">
-          <button type="button" class="btn btn-sm btn-danger" id="btn-canvas-stop" disabled><svg class="ic"><use href="#i-stop"/></svg>Stop</button>
-          <button type="button" class="btn btn-sm btn-ghost" id="btn-canvas-open-tinkerer"><svg class="ic"><use href="#i-wrench"/></svg>Open Tinkerer Backend</button>
-        </div>
-      </div>
-
-      <div class="glass canvas-card">
-        <div class="block-h">
-          <h2><span class="lang-plain">Trainable CERN Physics Datasets</span><span class="lang-tech">Trainable CERN Science Strands</span></h2>
-          <span class="badge sci-b-mode" id="canvas-cern-badge">CERN Live</span>
-        </div>
-        <p class="muted small" id="canvas-cern-meta" style="margin:0 0 8px">SHA-256 verified OpenWALDO strand datasets built from live CERN Open Data, pure-OM-2 kernels, discovery math, and Lean 4 proofs.</p>
-        <div class="canvas-strand-pills" id="canvas-cern-strands" role="group" aria-label="Trainable CERN specialist strand datasets"></div>
-        <div class="canvas-cern-actions">
-          <button type="button" class="btn btn-sm btn-ghost" id="btn-canvas-omsc-clean">✓ Verify OMSC01</button>
-          <button type="button" class="btn btn-sm btn-ghost" id="btn-canvas-omsc-tamper">Flip 1 Bit (rc=61)</button>
-          <button type="button" class="btn btn-sm btn-ghost" id="btn-canvas-sync-spark"><svg class="ic"><use href="#i-sync"/></svg>Sync Spark</button>
-        </div>
-        <div class="mono small muted" id="canvas-omsc-out" style="margin-top:6px"></div>
-      </div>
-
-      <div class="glass canvas-card">
-        <div class="block-h">
-          <h2><span class="lang-plain">Test Your Trained Model</span><span class="lang-tech">Instant Strand Playground</span></h2>
-          <select id="canvas-run-select" aria-label="Select forged model to test"><option value="">— train a model first —</option></select>
-        </div>
-        <div class="inline">
-          <input id="canvas-test-prompt" type="text" value="fn main" placeholder="Prompt your trained strands…" autocomplete="off" spellcheck="false">
-          <button type="button" class="btn btn-sm btn-primary" id="btn-canvas-test"><svg class="ic"><use href="#i-play"/></svg>Test</button>
-        </div>
-        <div class="out canvas-test-out" id="canvas-test-out" aria-live="polite"><span class="muted small">Once the Droids finish a run, test your braided strands right here.</span></div>
-      </div>
-    </aside>
+    <button type="button" class="conv-chat-fab btn btn-primary" id="btn-conv-fab" aria-expanded="false" aria-controls="conv-chat-dock" title="Open Local AI Agent chat">
+      <span class="dot" aria-hidden="true"></span>
+      <span><span class="lang-plain">Local AI Agent</span><span class="lang-tech">AI Agent · OMTN01</span></span>
+    </button>
   </section>
 
   <!-- ============ TINKERER BACKEND (100% BACKWARDS-COMPATIBLE MANUAL WORKBENCH) ============ -->

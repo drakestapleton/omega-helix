@@ -1937,6 +1937,17 @@ class ChainManager:
             }
 
         chains = self._build_strand_chains(strands)
+        solo_focused = False
+        if isinstance(strand_weights, dict) and len(chains) >= 2:
+            filtered = []
+            for ch in chains:
+                leaf = ch[-1]
+                w_val = strand_weights.get(leaf["id"], strand_weights.get(leaf["name"], None))
+                if w_val is None or int(w_val) > 0:
+                    filtered.append(ch)
+            if filtered:
+                solo_focused = len(filtered) == 1
+                chains = filtered
         if len(chains) >= 2:
             active_chains = chains[:4]
             resolved_weights: dict[str, int] = {}
@@ -1980,26 +1991,35 @@ class ChainManager:
             }
 
         if len(chains) == 1 and len(chains[0]) == 1:
-            pack_p = chains[0][0]["pack_path"]
-            argv = [str(ollm_bin), "spsamp", str(base_ck), pack_p, str(n_tokens), str(temp_milli), prompt, str(seed)]
-            if V > 256 and merges_arg != "-":
-                argv.append(merges_arg)
+            rec = chains[0][0]
+            pack_p = rec["pack_path"]
+            ck_p = rec.get("ck_path") or str(Path(pack_p).with_suffix(".ck"))
+            if solo_focused and ck_p and os.path.isfile(ck_p):
+                argv = [str(ollm_bin), "sample", str(ck_p), str(seed), str(n_tokens), str(temp_milli), prompt]
+                if V > 256 and merges_arg != "-":
+                    argv.append(merges_arg)
+                mode_lbl = "solo_strand_ck"
+            else:
+                argv = [str(ollm_bin), "spsamp", str(base_ck), pack_p, str(n_tokens), str(temp_milli), prompt, str(seed)]
+                if V > 256 and merges_arg != "-":
+                    argv.append(merges_arg)
+                mode_lbl = "spsamp"
             proc = subprocess.run(argv, capture_output=True, check=False)
             if proc.returncode != 0:
                 err = (proc.stderr or proc.stdout).decode("utf-8", errors="replace")
-                raise RuntimeError(f"ollm spsamp exited {proc.returncode}: {err}")
+                raise RuntimeError(f"ollm {mode_lbl} exited {proc.returncode}: {err}")
             text = proc.stdout.decode("utf-8", errors="replace")
             return {
                 "ok": True,
                 "text": text,
                 "stdout": text,
-                "mode_used": "spsamp",
+                "mode_used": mode_lbl,
                 "telemetry": {
                     "tokens": [],
                     "exit_passes": [],
                     "exit_histogram": [],
                     "msg_norms_milli": [],
-                    "strand_weights": {chains[0][0]["id"]: 1000},
+                    "strand_weights": {rec["id"]: 1000},
                     "spclip_mode": spclip_mode,
                 },
             }
