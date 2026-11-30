@@ -1267,13 +1267,22 @@ class StudioTestCase(unittest.TestCase):
                 self.assertTrue(rr["ok"], rr)
                 self.assertIn("OMSC01_CERN_OPEN_DISCOVERY_PASS", rr["stdout"])
 
-                # UI includes Science Mode tab, dialog, and topbar button
+                # UI includes Science Mode tab, extended tutorial dialog, plain-English default, and jargon switches
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5.0) as resp:
                     html = resp.read().decode("utf-8")
                 self.assertIn('id="tab-science"', html)
                 self.assertIn('id="panel-science"', html)
                 self.assertIn('id="science-help-dialog"', html)
                 self.assertIn('id="btn-science-mode"', html)
+                self.assertIn('id="btn-studio-tutorial"', html)
+                self.assertIn('id="jargon-toggle" switch', html)
+                self.assertIn('id="jargon-toggle-tut" switch', html)
+                self.assertIn('id="tut-steps-nav"', html)
+                self.assertIn('id="tut-glossary-grid"', html)
+                self.assertIn('class="lang-plain"', html)
+                self.assertIn('class="lang-tech"', html)
+                theme_js = (STUDIO_DIR / "ui" / "theme-init.js").read_text(encoding="utf-8")
+                self.assertIn('lang === "technical" ? "technical" : "plain"', theme_js)
             finally:
                 srv.shutdown()
                 srv.server_close()

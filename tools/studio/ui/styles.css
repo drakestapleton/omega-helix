@@ -2539,6 +2539,218 @@ dialog.ssh-dialog::backdrop {
   .sci-help-examples { grid-template-columns: 1fr; }
 }
 
+/* Plain-English (default) vs Technical-Jargon mode */
+:root:not([data-lang-mode="technical"]) .lang-tech { display: none; }
+:root[data-lang-mode="technical"] .lang-plain { display: none; }
+
+.pill-tutorial {
+  border-color: color-mix(in srgb, var(--c1) 42%, var(--border));
+  background: color-mix(in srgb, var(--c1) 9%, var(--surface));
+}
+
+.jargon-toggle {
+  user-select: none;
+  gap: 8px;
+}
+
+input[type="checkbox"][switch] {
+  accent-color: var(--c1);
+  margin: 0;
+  cursor: pointer;
+}
+
+input[type="checkbox"][switch]:focus-visible {
+  outline: 3px solid var(--c1);
+  outline-offset: 3px;
+}
+
+/* Accessible toggle fallback for browsers without native HTML switch attribute */
+input[type="checkbox"][switch].switch-fallback {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hi);
+  background: var(--input-bg);
+  transition: background 0.18s ease, border-color 0.18s ease;
+  flex: 0 0 auto;
+}
+
+input[type="checkbox"][switch].switch-fallback::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.18s ease, background 0.18s ease;
+}
+
+input[type="checkbox"][switch].switch-fallback:checked {
+  background: color-mix(in srgb, var(--c1) 30%, var(--surface));
+  border-color: var(--c1);
+}
+
+input[type="checkbox"][switch].switch-fallback:checked::after {
+  transform: translateX(14px);
+  background: var(--c1);
+}
+
+/* Extended Interactive Tutorial Dialog */
+dialog.tut-dialog {
+  max-width: 820px;
+}
+
+.tut-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tut-steps-nav {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (max-width: 720px) {
+  .tut-steps-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.tut-step-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.tut-step-btn:hover {
+  border-color: var(--c1);
+}
+
+.tut-step-btn[aria-current="step"] {
+  border-color: var(--c1);
+  background: color-mix(in srgb, var(--c1) 14%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c1) 40%, transparent);
+}
+
+.tut-step-num {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--c1);
+}
+
+.tut-stage {
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+}
+
+.tut-stage-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.tut-stage-head h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.tut-step-lead {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.tut-analogy {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--c3) 38%, var(--border));
+  background: color-mix(in srgb, var(--c3) 10%, var(--surface));
+  font-size: 12.5px;
+  line-height: 1.48;
+  margin-bottom: 10px;
+}
+
+.tut-bullets {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.tut-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tut-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tut-glossary {
+  margin: 0;
+}
+
+.tut-glossary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+@media (max-width: 680px) {
+  .tut-glossary-grid { grid-template-columns: 1fr; }
+}
+
+.tut-gloss-item {
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  font-size: 12px;
+  line-height: 1.42;
+}
+
+.tut-gloss-item b {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--text);
+}
+
+.tut-gloss-item span {
+  color: var(--muted);
+}
+
 @media (max-width: 640px) {
   main { padding: 14px 14px 36px; }
   .topbar { padding: 10px 14px; }

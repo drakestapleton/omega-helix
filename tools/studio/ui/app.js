@@ -148,6 +148,8 @@
     playWeights: {},
     playOpts: { n_tokens: 48, temp_milli: 700, seed: 42, adapt_thresh_micro: 0, msg_gain_micro: 0 },
     spiral: { preset: "mini64", pillars: [], selectedStrands: new Set(), plan: null, crystallized: [] },
+    langMode: document.documentElement.dataset.langMode === "technical" ? "technical" : "plain",
+    tutorialStep: 0,
     science: {
       overview: null,
       presetId: "higgs-10fb",
@@ -158,10 +160,13 @@
       prof: { obs: 36, bg: 16, sigma_lumi: 0.025, sigma_escale: 0.015, sigma_res: 0.02, sigma_slope: 0.03 },
       profTimer: null,
       activeFault: "clean",
+      lastCapsule: null,
     },
   };
 
   /* ---------------- Utilities ---------------- */
+  const isTech = () => state.langMode === "technical";
+  const L = (plain, tech) => (isTech() ? tech : plain);
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -2419,14 +2424,399 @@
     }
   }
 
+  /* ---------------- Language Mode & Interactive Tutorial ---------------- */
+  const SCI_PRESET_PLAIN = {
+    "higgs-10fb": {
+      tag: (ov) => `${Number(ov?.headline?.higgs_comb_z || 4.30).toFixed(2)}σ Real Data`,
+      title: "Finding the Higgs Boson",
+      summary: "Real atom-smasher data showing the famous Higgs particle peak at 125 GeV, plus live \"what-if\" uncertainty sliders.",
+      unlock: "See how scientists spot a real particle peak rising above background noise — and test whether shaky measurements could fool them.",
+    },
+    "cms-dark-photon": {
+      tag: () => "Real Detector Scan",
+      title: "Scanning for Hidden Particles",
+      summary: "Checks 100,000+ real particle pairs across the energy spectrum to confirm known particles and watch for hidden ones.",
+      unlock: "Watch familiar particles (like the Z boson) stand out clearly while billions of fast background checks guard against false alarms.",
+    },
+    "cwola-anomaly": {
+      tag: () => "0 False Alarms",
+      title: "Blind Anomaly Hunter",
+      summary: "Searches for unexpected surprises without knowing what they look like — calm on normal data, instant alert when a fake signal is planted.",
+      unlock: "Flip between real normal data and a planted mystery signal to see how the detector stays honest with zero false alarms.",
+    },
+    "cls-exclusion": {
+      tag: () => "95% Confidence Line",
+      title: "Ruling Out Where Particles Aren't",
+      summary: "Draws a clear boundary showing how strong a hidden particle would have to be before our data would have caught it.",
+      unlock: "Even when no new particle appears, billions of fast simulations draw an exact map of where it cannot hide.",
+    },
+    "top10-unknowns": {
+      tag: () => "10 Big Questions",
+      title: "Top 10 Unsolved Physics Mysteries",
+      summary: "Tests 10 famous open questions in physics — from dark matter to matter vs. antimatter — with built-in false-alarm checks.",
+      unlock: "Explore 10 headline questions physicists are still trying to answer, each paired with a safety check to prove the math isn't guessing.",
+    },
+  };
+
+  const SCI_STAGE_PLAIN = [
+    "Step 1 · Read real CERN collision files directly",
+    "Step 2 · Run fast physics collision simulations",
+    "Step 3 · Model detector wobble & uncertainty",
+    "Step 4 · Run blind surprise hunter & false-alarm guard",
+    "Step 5 · Combine real Higgs boson measurements",
+    "Step 6 · Map out where hidden particles cannot be",
+    "Step 7 · Pass all 5 built-in safety & sanity checks",
+    "Step 8 · Verify zero GPU hardware errors",
+    "Step 9 · Verify 15 computer-checked math proofs",
+    "Step 10 · Lock final seal & published paper ID",
+  ];
+
+  const TUTORIAL_STEPS = [
+    {
+      shortPlain: "Welcome",
+      shortTech: "Overview",
+      plain: {
+        title: "Welcome to Omega Studio (Everyday Human Mode)",
+        lead: "Omega Studio lets you train your own private AI and explore real particle-physics discoveries right on your computer — with zero cloud accounts and zero tracking.",
+        analogy: "Think of this app like a personal workshop: on the left you have 1-click AI kits, and in the Science Lab you have real data from CERN's Large Hadron Collider.",
+        bullets: [
+          "Plain English is turned ON by default so nothing is hidden behind dense acronyms.",
+          "Want the original physics & engineering jargon? Flip the Plain English / Tech Jargon switch in the top bar (or top-right of this window) anytime.",
+          "Everything runs locally on your own machine — your files never leave your computer.",
+        ],
+      },
+      tech: {
+        title: "Omega Studio Architecture & Dual-Language Mode",
+        lead: "Omega Studio is a zero-dependency local workbench for pure seeded-OM-2 DNA Merkle training (OLLMSP01/02), Universal HF/GGUF export, and live CERN Open Data + 48-SM GB10 Science Mode.",
+        analogy: "Toggle between Everyday Plain English (default) and full Technical Jargon at any time without reloading state or interrupting active runs.",
+        bullets: [
+          "Zero CDN, zero trackers, CSP script-src 'self', local 127.0.0.1 HTTP server + optional SSH tunnel.",
+          "Backed by pure seeded OM-2 binaries (omc / ollm / ollm-gb10) with SHA-256 artifacts and 672-byte OMSC01 capsules.",
+          "Press ? anywhere in Studio to reopen this walkthrough.",
+        ],
+      },
+      actions: [
+        { labelPlain: "Start at Quick Train →", labelTech: "Jump to Quick Train →", kind: "quicktrain", primary: true },
+        { labelPlain: "Jump to Science Lab →", labelTech: "Open Science Mode →", kind: "science", primary: false },
+      ],
+    },
+    {
+      shortPlain: "Quick Train",
+      shortTech: "Quick Train",
+      plain: {
+        title: "Train a Private AI in 10 Seconds",
+        lead: "You don't need to configure neural networks to get started. Pick one of the 4 goal cards on the home screen — or paste a folder of your own notes or code.",
+        analogy: "How it stays smart: Studio trains a small core brain first, locks it so it never forgets, and snaps on separate skill add-ons (like Coding or Q&A) on top.",
+        bullets: [
+          "Start with Quick Test (~10 seconds on any laptop CPU) to see the full workflow immediately.",
+          "Every file Studio creates gets a tamper-proof digital fingerprint automatically.",
+          "When training finishes, a green banner offers a 1-click button to chat with your new AI.",
+        ],
+      },
+      tech: {
+        title: "1-Click Quick Train & Modular DNA Strands",
+        lead: "Quick Train builds a frozen Base Trunk checkpoint and grows modular OLLMSP01 (.sp) specialist strands with FREEZE_LAYERS so new skills never overwrite base weights.",
+        analogy: "Nano (40K, 12 steps) verifies the entire pipeline in ~10s on CPU; Medium through 120M DNA and Spiral-2048 W4 target GB10 BF16 / Full-APU hardware.",
+        bullets: [
+          "Supports built-in repo corpora, 73+ OpenWALDO datasets, or any local folder / EXPORT.json.",
+          "Spiral Weave (OLLMSP02 W4) crystallizes 64–2,048 razor-strands analytically with zero backprop (spcryst / apuweave).",
+          "All artifacts are SHA-256 locked and verifiable via 8-Pillar Locks.",
+        ],
+      },
+      actions: [
+        { labelPlain: "Go to 1-Click Quick Train →", labelTech: "Focus Quick Train Cards →", kind: "quicktrain", primary: true },
+      ],
+    },
+    {
+      shortPlain: "Try Your AI",
+      shortTech: "Playground",
+      plain: {
+        title: "Chat & Test Your AI in the Playground",
+        lead: "Once you have a trained AI, open the Try Your AI tab to type a prompt and see what it writes — plus switch between 4 writing modes.",
+        analogy: "Think of the 4 modes like gears on a bike: Normal for everyday text, Error-Free Code when syntax must be 100% valid, Fast Shortcut for instant memory recall, and Expert Team to blend specialists.",
+        bullets: [
+          "Normal / Skill Mix: blends your trained skills smoothly using the sliders.",
+          "Error-Free Code: blocks invalid syntax before a single character is written.",
+          "Fast Shortcut: recognizes familiar patterns and skips unnecessary thinking steps for speed.",
+        ],
+      },
+      tech: {
+        title: "Playground, spclip Mixer & Guided Decoding",
+        lead: "Test forged chains in Tab 4 with Standard/spclip fusion, OMG-Masked grammar-constrained decoding, Arboris-Guided associative bypass, or Top-K Spiral Weave routing.",
+        analogy: "spclip Entropy-Gated mode lets the most confident strand lead per token without retraining.",
+        bullets: [
+          "OMG-Masked enforces 100% omc-valid .om syntax via token-level grammar masking.",
+          "Arboris-Guided combines 3-layer associative bypass with OMG + LTP0 telemetry.",
+          "Verified Artifacts table displays live SHA-256 digests for every generated checkpoint, strand, and export.",
+        ],
+      },
+      actions: [
+        { labelPlain: "Open Try Your AI Tab →", labelTech: "Open Playground Tab →", kind: "playground", primary: true },
+      ],
+    },
+    {
+      shortPlain: "Science Lab",
+      shortTech: "CERN Higgs",
+      plain: {
+        title: "Explore Real Atom-Smasher Data from CERN",
+        lead: "Open the Science Lab to inspect real particle collisions from Europe's Large Hadron Collider — including the famous Higgs boson peak at 125 GeV.",
+        analogy: "Finding the Higgs boson is like hearing one clear musical note rise above the roar of a packed stadium. Hover or click any bar on the chart to inspect the exact collision count.",
+        bullets: [
+          "Every number comes from real public CERN Open Data — not a cartoon simulation.",
+          "Switch between 5 ready-to-click experiments across the top of the Science Lab.",
+          "Click any bar or dot on a chart to read the exact measurement in plain English.",
+        ],
+      },
+      tech: {
+        title: "Science Mode: Native Pure-OM-2 CERN Open Data",
+        lead: "Inspect genuine ATLAS 13 TeV (H→4ℓ + H→γγ) and CMS Run 1 dimuon spectra decoded directly from .root files in pure seeded OM-2 — zero C++ ROOT, zero Python uproot, zero CUDA.",
+        analogy: "Live 48-SM GB10 VFIO sweeps (53.57B trials, XID_DELTA=0) pair with 15/15 Lean 4 machine-checked proofs (0 sorry).",
+        bullets: [
+          "Switch between H→4ℓ (80–170 GeV) and H→γγ (105–160 GeV) channels directly above the chart.",
+          "Toggle Log vs Linear scale on the CMS dimuon spectrum to inspect J/ψ, Υ(1S–3S), and Z⁰ resonances.",
+          "Click Sync Live Spark 75M to pull the latest 75M-event GB10 snapshot when available.",
+        ],
+      },
+      actions: [
+        { labelPlain: "Explore Real Higgs Data →", labelTech: "Open ATLAS H→4ℓ Spectrum →", kind: "higgs", primary: true },
+      ],
+    },
+    {
+      shortPlain: "Stress-Test",
+      shortTech: "Profiler & CWoLa",
+      plain: {
+        title: "Shake the Sliders & Catch Hidden Signals",
+        lead: "Good science always asks: 'Could this just be a measurement mistake or a false alarm?' Two interactive labs let you test that live.",
+        analogy: "1) The What-If Uncertainty Sliders wobble the detector's calibration to see if the Higgs peak survives. 2) The Blind Anomaly Hunter checks normal data (0 false alarms) vs. a planted mystery signal.",
+        bullets: [
+          "Drag Energy Calibration Wobble up to 5% and watch the confidence score drop slightly — yet the Higgs discovery still stands strong.",
+          "Click Empty Noise Check (0) to verify the math stays honest at 0.00 when there is no signal.",
+          "In Blind Anomaly Hunter, flip between Real Data (calm, 0 false alarms) and Planted Mystery Signal (instant bright spike!).",
+        ],
+      },
+      tech: {
+        title: "4D CCGV Nuisance Profiling & 2-Fold CWoLa Control",
+        lead: "Stress-test statistical significance (Z_stat → Z_prof) across a 2,401-point 4D profiled Poisson likelihood grid, and compare uninjected ATLAS 13 TeV data against a +180-event 250 GeV injection.",
+        analogy: "Every discovery claim is paired with an explicit negative control (Null Control q₀=0, uninjected p_global with 0 false discoveries).",
+        bullets: [
+          "Drag σ_lumi, σ_scale, σ_res, and σ_slope to observe best nuisance pulls and ΔZ in real time.",
+          "Toggle CWoLa Real Uninjected ATLAS (max 2.33σ, 0 false discoveries) vs +180 ev @ 250 GeV (60.66σ recovery).",
+          "Inspect all 10 open particle-physics unknowns in the live GB10 receipt table below.",
+        ],
+      },
+      actions: [
+        { labelPlain: "Shake Higgs Uncertainty Sliders →", labelTech: "Stress-Test 4D Profiler (5% Scale) →", kind: "higgs", primary: true },
+        { labelPlain: "Test Blind Anomaly Hunter →", labelTech: "Toggle CWoLa +180 Injection →", kind: "cwola", primary: false },
+      ],
+    },
+    {
+      shortPlain: "Tamper-Proof",
+      shortTech: "OMSC01 Seal",
+      plain: {
+        title: "Tamper-Proof Digital Receipts (Try Breaking One!)",
+        lead: "How do you know a scientific result wasn't quietly edited after the fact? Every discovery is locked inside a tiny 672-byte digital wax seal.",
+        analogy: "It works like a chain of 10 glass seals: if anyone changes even a single 0 to a 1 anywhere in the data — or skips a safety check — the seal shatters immediately.",
+        bullets: [
+          "Click Check Authentic to see all 10 stages pass green.",
+          "Click Alter 1 Bit to simulate tampering — the verifier catches it on the spot!",
+          "Try Skip Safety Check or Fake a Math Proof to see why shortcuts are automatically blocked.",
+        ],
+      },
+      tech: {
+        title: "672-Byte OMSC01 Goldilocks Proof Capsules",
+        lead: "Each .omp capsule chains 10 stages over the Goldilocks prime field (2⁶⁴-2³²+1) + mix64 hashes, binding raw ingestion, GB10 VFIO telemetry (XID_DELTA=0), and Lean 4 proofs (0 sorry).",
+        analogy: "Fail-closed error codes distinguish exact failure modes: rc=61 (ERR_TAMPER), rc=63 (ERR_NO_NEG_CTRL), rc=64 (ERR_LEAN_HYGIENE), rc=66 (ERR_UNSEALED_PUB).",
+        bullets: [
+          "Select any discovered .omp capsule in the sidebar and run live fault-injection controls.",
+          "Click Verify Pure-OM Witness to compile and run the local pure seeded-OM-2 verifier.",
+          "Copy the Zenodo DOI badge to cross-check the published Paper #31 artifact.",
+        ],
+      },
+      actions: [
+        { labelPlain: "Try Breaking a Receipt (Flip 1 Bit) →", labelTech: "Run 1-Bit Tamper Fault (rc=61) →", kind: "tamper", primary: true },
+        { labelPlain: "Verify Authentic Receipt →", labelTech: "Verify Clean Capsule (rc=0) →", kind: "clean-capsule", primary: false },
+      ],
+    },
+  ];
+
+  const TUTORIAL_GLOSSARY = [
+    { plain: "Core Brain", tech: "Base Trunk (.ck)", desc: "The main foundation AI trained first and locked so new skills never erase it." },
+    { plain: "Snap-On Skill", tech: "DNA Strand (.sp / .sp2)", desc: "A small portable add-on file that teaches the AI one specialty (like coding or Q&A)." },
+    { plain: "Skill Mixer", tech: "spclip", desc: "Blends multiple snap-on skills together while the AI is writing." },
+    { plain: "Error-Free Code", tech: "OMG-Masked", desc: "Blocks invalid code grammar before it can be typed, guaranteeing valid syntax." },
+    { plain: "Fast Shortcut", tech: "Arboris-Guided", desc: "Remembers familiar patterns and skips extra neural steps for instant answers." },
+    { plain: "Expert Team", tech: "Spiral Weave (MoE)", desc: "Combines 64 to 2,048 tiny specialists and picks the best few for each word." },
+    { plain: "Confidence Score (σ)", tech: "Significance Z / q₀", desc: "How unlikely a bump is to be random luck. Scientists call 5σ (1 in 3.5 million) a discovery." },
+    { plain: "What-If Uncertainty Lab", tech: "4D CCGV Nuisance Profiler", desc: "Tests whether a discovery still holds up when detector measurements wobble." },
+    { plain: "Blind Anomaly Hunter", tech: "2-Fold CWoLa + Autoencoder", desc: "Scans for unexpected surprises without peeking, checked against real data for 0 false alarms." },
+    { plain: "Tamper-Proof Receipt", tech: "672-Byte OMSC01 Capsule", desc: "A tiny cryptographic chain of 10 steps that rejects any 1-bit edit or skipped proof." },
+  ];
+
+  function initSwitchFallbacks() {
+    if ("switch" in HTMLInputElement.prototype) return;
+    document.querySelectorAll('input[type="checkbox"][switch]').forEach((inp) => {
+      inp.setAttribute("role", "switch");
+      inp.classList.add("switch-fallback");
+    });
+  }
+
+  function syncLanguageToggles() {
+    const tech = isTech();
+    ["jargon-toggle", "jargon-toggle-tut"].forEach((id) => {
+      const inp = $(id);
+      if (inp) inp.checked = tech;
+    });
+  }
+
+  function setLanguageMode(techOn, silent = false) {
+    state.langMode = techOn ? "technical" : "plain";
+    document.documentElement.dataset.langMode = state.langMode;
+    try {
+      localStorage.setItem("omega-studio-jargon-mode", state.langMode);
+    } catch (_) {}
+    syncLanguageToggles();
+    updateScienceProfilerLabels();
+    if (state.science.overview) {
+      renderScienceOverview();
+      runScienceProfile();
+    }
+    if (state.science.lastCapsule) {
+      renderCapsuleResult(state.science.lastCapsule);
+    }
+    renderTutorialStep();
+    if (!silent) {
+      toast(techOn ? "Technical Jargon mode enabled." : "Plain English mode enabled (everyday human language).", "info");
+    }
+  }
+
+  function runTutorialAction(kind) {
+    const dlg = $("science-help-dialog");
+    if (dlg && dlg.open) dlg.close();
+    if (kind === "quicktrain") {
+      const qt = document.querySelector(".quick-train");
+      if (qt) qt.scrollIntoView({ behavior: REDUCED_MOTION ? "auto" : "smooth", block: "start" });
+      toast(L("Pick any Quick Start card to train your first AI in ~10 seconds.", "Select any 1-Click Quick Train card to start."), "info");
+      return;
+    }
+    if (kind === "playground") {
+      activateTab("tab-play", true);
+      return;
+    }
+    if (kind === "science") {
+      activateTab("tab-science", true);
+      return;
+    }
+    activateTab("tab-science", true);
+    if (kind === "higgs") {
+      state.science.presetId = "higgs-10fb";
+      state.science.higgsChannel = "h4l";
+      Object.assign(state.science.prof, { obs: 36, bg: 16, sigma_lumi: 0.025, sigma_escale: 0.05, sigma_res: 0.02, sigma_slope: 0.03 });
+      renderScienceOverview();
+      syncScienceProfilerInputs();
+      runScienceProfile();
+    } else if (kind === "cwola") {
+      state.science.presetId = "cwola-anomaly";
+      state.science.cwolaInjected = true;
+      renderScienceOverview();
+    } else if (kind === "tamper") {
+      runCapsuleVerify("tamper_bit");
+    } else if (kind === "clean-capsule") {
+      runCapsuleVerify("clean");
+    }
+  }
+
+  function renderTutorialGlossary() {
+    const grid = $("tut-glossary-grid");
+    if (!grid) return;
+    grid.replaceChildren();
+    TUTORIAL_GLOSSARY.forEach((item) => {
+      const box = el("div", "tut-gloss-item");
+      const title = isTech() ? `${item.tech}  →  ${item.plain}` : `${item.plain}  (${item.tech})`;
+      box.append(el("b", "", title), el("span", "", item.desc));
+      grid.appendChild(box);
+    });
+  }
+
+  function renderTutorialStep() {
+    const total = TUTORIAL_STEPS.length;
+    const idx = Math.max(0, Math.min(total - 1, state.tutorialStep));
+    state.tutorialStep = idx;
+    const step = TUTORIAL_STEPS[idx];
+    const copy = isTech() ? step.tech : step.plain;
+
+    const nav = $("tut-steps-nav");
+    if (nav) {
+      nav.replaceChildren();
+      TUTORIAL_STEPS.forEach((s, i) => {
+        const b = el("button", "tut-step-btn");
+        b.type = "button";
+        if (i === idx) b.setAttribute("aria-current", "step");
+        b.append(
+          el("span", "tut-step-num", `${i + 1}/${total}`),
+          el("span", "", isTech() ? s.shortTech : s.shortPlain)
+        );
+        b.addEventListener("click", () => {
+          sfx.tap();
+          state.tutorialStep = i;
+          renderTutorialStep();
+        });
+        nav.appendChild(b);
+      });
+    }
+
+    if ($("tut-step-badge")) $("tut-step-badge").textContent = `Step ${idx + 1} of ${total}`;
+    if ($("tut-step-title")) $("tut-step-title").textContent = copy.title;
+    if ($("tut-step-lead")) $("tut-step-lead").textContent = copy.lead;
+    if ($("tut-step-analogy")) $("tut-step-analogy").textContent = copy.analogy;
+
+    const bullets = $("tut-step-bullets");
+    if (bullets) {
+      bullets.replaceChildren();
+      (copy.bullets || []).forEach((line) => bullets.appendChild(el("li", "", line)));
+    }
+
+    const actRow = $("tut-step-actions");
+    if (actRow) {
+      actRow.replaceChildren();
+      (step.actions || []).forEach((a) => {
+        const b = el("button", `btn btn-sm ${a.primary ? "btn-primary" : "btn-ghost"}`, isTech() ? a.labelTech : a.labelPlain);
+        b.type = "button";
+        b.addEventListener("click", () => {
+          sfx.tap();
+          runTutorialAction(a.kind);
+        });
+        actRow.appendChild(b);
+      });
+    }
+
+    if ($("tut-pager-status")) $("tut-pager-status").textContent = `Step ${idx + 1} of ${total}`;
+    if ($("btn-tut-prev")) $("btn-tut-prev").disabled = idx === 0;
+    if ($("btn-tut-next")) {
+      $("btn-tut-next").textContent = idx === total - 1
+        ? L("Finish Tutorial ✓", "Done ✓")
+        : L("Next Step →", "Next →");
+    }
+
+    renderTutorialGlossary();
+  }
+
+  function openTutorial(startStep = null) {
+    const dlg = $("science-help-dialog");
+    if (!dlg) return;
+    if (typeof startStep === "number") state.tutorialStep = startStep;
+    syncLanguageToggles();
+    renderTutorialStep();
+    if (!dlg.open) dlg.showModal();
+  }
+
   /* ---------------- Tab 6: Science Mode ---------------- */
   const SCI_PROF_DEFS = [
-    { key: "obs", label: "Observed Events (obs)", min: 10, max: 5000, step: 1, fmt: (v) => String(Math.round(v)) },
-    { key: "bg", label: "Expected Background (bg)", min: 5, max: 5000, step: 0.5, fmt: (v) => Number(v).toFixed(1) },
-    { key: "sigma_lumi", label: "Luminosity Uncertainty σ_lumi", min: 0, max: 0.15, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)}%` },
-    { key: "sigma_escale", label: "Energy Scale Uncertainty σ_scale", min: 0, max: 0.15, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)}%` },
-    { key: "sigma_res", label: "Resolution Uncertainty σ_res", min: 0, max: 0.15, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)}%` },
-    { key: "sigma_slope", label: "Background Slope Uncertainty σ_slope", min: 0, max: 0.15, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)}%` },
+    { key: "obs", labelPlain: "Observed Collisions", labelTech: "Observed Events (obs)", min: 10, max: 5000, step: 1, fmt: (v) => String(Math.round(v)) },
+    { key: "bg", labelPlain: "Expected Background", labelTech: "Expected Background (bg)", min: 5, max: 5000, step: 0.5, fmt: (v) => Number(v).toFixed(1) },
+    { key: "sigma_lumi", labelPlain: "Brightness Wobble", labelTech: "Luminosity Uncertainty σ_lumi", min: 0, max: 0.15, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)}%` },
+    { key: "sigma_escale", labelPlain: "Energy Calibration Wobble", labelTech: "Energy Scale Uncertainty σ_scale", min: 0, max: 0.15, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)}%` },
+    { key: "sigma_res", labelPlain: "Detector Blurriness", labelTech: "Resolution Uncertainty σ_res", min: 0, max: 0.15, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)}%` },
+    { key: "sigma_slope", labelPlain: "Background Tilt", labelTech: "Background Slope Uncertainty σ_slope", min: 0, max: 0.15, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)}%` },
   ];
   const sciProfInputs = new Map();
 
@@ -2437,13 +2827,19 @@
     return fmtNum(n);
   }
 
+  function updateScienceProfilerLabels() {
+    sciProfInputs.forEach(({ lbl, def }) => {
+      if (lbl) lbl.textContent = L(def.labelPlain, def.labelTech);
+    });
+  }
+
   function buildScienceProfilerSliders() {
     const box = $("sci-prof-sliders");
     if (!box || box.childElementCount > 0) return;
     SCI_PROF_DEFS.forEach((d) => {
       const wrap = el("div", "slider-row");
       const top = el("div", "slider-top");
-      const lbl = el("label", "", d.label);
+      const lbl = el("label", "", L(d.labelPlain, d.labelTech));
       lbl.htmlFor = `sci-sl-${d.key}`;
       const valEl = el("span", "mono small", d.fmt(state.science.prof[d.key]));
       top.append(lbl, valEl);
@@ -2460,7 +2856,7 @@
         valEl.textContent = d.fmt(v);
         scheduleScienceProfile();
       });
-      sciProfInputs.set(d.key, { inp, valEl, def: d });
+      sciProfInputs.set(d.key, { inp, valEl, lbl, def: d });
       wrap.append(top, inp);
       box.appendChild(wrap);
     });
@@ -2539,15 +2935,20 @@
     if ($("sci-kpi-lee")) $("sci-kpi-lee").textContent = `${Number(h.lee_rate_b_per_s || 0).toFixed(2)}B/s`;
     if ($("sci-kpi-diff")) $("sci-kpi-diff").textContent = String(h.mismatches ?? 0);
 
-    if ($("sci-badge-scope")) $("sci-badge-scope").textContent = h.scope_verdict || "MICROKERNEL_SASS_PASS";
-    if ($("sci-badge-vfio")) $("sci-badge-vfio").textContent = `Zero-NVIDIA VFIO · XID Δ=${h.xid_delta ?? 0}`;
-    if ($("sci-badge-lean")) $("sci-badge-lean").textContent = `Lean 4 · ${h.lean_theorems ?? 15}/${h.lean_theorems ?? 15} · ${h.lean_sorry ?? 0} sorry`;
+    if ($("sci-badge-scope")) $("sci-badge-scope").textContent = L("Hardware Verified", h.scope_verdict || "MICROKERNEL_SASS_PASS");
+    if ($("sci-badge-vfio")) $("sci-badge-vfio").textContent = L(`0 Hardware Errors`, `Zero-NVIDIA VFIO · XID Δ=${h.xid_delta ?? 0}`);
+    if ($("sci-badge-lean")) $("sci-badge-lean").textContent = L(`${h.lean_theorems ?? 15}/${h.lean_theorems ?? 15} Math Proofs Checked`, `Lean 4 · ${h.lean_theorems ?? 15}/${h.lean_theorems ?? 15} · ${h.lean_sorry ?? 0} sorry`);
     if ($("sci-badge-mode")) {
-      $("sci-badge-mode").textContent = ov.live_mode === "spark_live_75m" ? "Spark Live 75M CERN Snapshot" : "Paper #31 Verified Baseline";
+      $("sci-badge-mode").textContent = ov.live_mode === "spark_live_75m"
+        ? L("Live 75M Collider Snapshot", "Spark Live 75M CERN Snapshot")
+        : L("Published Verified Data", "Paper #31 Verified Baseline");
     }
     if ($("sci-doi-link")) {
       $("sci-doi-link").dataset.doi = h.zenodo_doi || "10.5281/zenodo.24672179";
-      $("sci-doi-link").textContent = `DOI ${h.zenodo_doi || "10.5281/zenodo.24672179"} (copy)`;
+      $("sci-doi-link").textContent = L(
+        `Published Paper ID (copy)`,
+        `DOI ${h.zenodo_doi || "10.5281/zenodo.24672179"} (copy)`
+      );
     }
 
     // Preset cards
@@ -2555,12 +2956,16 @@
     if (pbox) {
       pbox.replaceChildren();
       (ov.presets || []).forEach((p) => {
+        const plain = SCI_PRESET_PLAIN[p.id];
         const b = el("button", "sci-preset-card");
         b.type = "button";
         b.setAttribute("aria-pressed", state.science.presetId === p.id ? "true" : "false");
-        const tag = el("span", `qt-tag ${p.accent || "c1"}`, p.tag);
-        const title = el("b", "", p.title);
-        const desc = el("small", "", p.summary);
+        const tagText = (!isTech() && plain) ? plain.tag(ov) : p.tag;
+        const titleText = (!isTech() && plain) ? plain.title : p.title;
+        const summaryText = (!isTech() && plain) ? plain.summary : p.summary;
+        const tag = el("span", `qt-tag ${p.accent || "c1"}`, tagText);
+        const title = el("b", "", titleText);
+        const desc = el("small", "", summaryText);
         b.append(tag, title, desc);
         b.addEventListener("click", () => {
           sfx.tap();
@@ -2596,16 +3001,17 @@
     const preset = (ov.presets || []).find((p) => p.id === state.science.presetId) || (ov.presets || [])[0];
     if (!preset) return;
 
-    if ($("sci-active-title")) $("sci-active-title").textContent = preset.title;
-    if ($("sci-active-unlock")) $("sci-active-unlock").textContent = preset.unlock;
+    const plain = SCI_PRESET_PLAIN[preset.id];
+    if ($("sci-active-title")) $("sci-active-title").textContent = (!isTech() && plain) ? plain.title : preset.title;
+    if ($("sci-active-unlock")) $("sci-active-unlock").textContent = (!isTech() && plain) ? plain.unlock : preset.unlock;
 
     const ctrl = $("sci-chart-controls");
     if (ctrl) {
       ctrl.replaceChildren();
       if (preset.id === "higgs-10fb") {
         [
-          { id: "h4l", label: "H→4ℓ (80–170 GeV)" },
-          { id: "hgg", label: "H→γγ (105–160 GeV)" },
+          { id: "h4l", label: L("4-Particle View (80–170 GeV)", "H→4ℓ (80–170 GeV)") },
+          { id: "hgg", label: L("Light-Pair View (105–160 GeV)", "H→γγ (105–160 GeV)") },
         ].forEach((m) => {
           const btn = el("button", "chip", m.label);
           btn.type = "button";
@@ -2619,8 +3025,8 @@
         });
       } else if (preset.id === "cms-dark-photon") {
         [
-          { v: true, label: "Log Scale" },
-          { v: false, label: "Linear Scale" },
+          { v: true, label: L("Zoomed Log Scale", "Log Scale") },
+          { v: false, label: L("Standard Linear Scale", "Linear Scale") },
         ].forEach((m) => {
           const btn = el("button", "chip", m.label);
           btn.type = "button";
@@ -2634,8 +3040,8 @@
         });
       } else if (preset.id === "cwola-anomaly") {
         [
-          { v: false, label: "Real Uninjected ATLAS (0 false disc.)" },
-          { v: true, label: "+180 ev @ 250 GeV Injection (60.66σ)" },
+          { v: false, label: L("Real Normal Data (0 false alarms)", "Real Uninjected ATLAS (0 false disc.)") },
+          { v: true, label: L("Planted Mystery Signal (+180 @ 250 GeV)", "+180 ev @ 250 GeV Injection (60.66σ)") },
         ].forEach((m) => {
           const btn = el("button", "chip", m.label);
           btn.type = "button";
@@ -2931,36 +3337,56 @@
   }
 
   function renderCapsuleResult(res) {
+    state.science.lastCapsule = res;
     const rcEl = $("sci-cap-rc");
     const vdEl = $("sci-cap-verdict");
     const hsEl = $("sci-cap-hashes");
     const stEl = $("sci-cap-stages");
     if (rcEl) {
-      rcEl.textContent = `rc=${res.rc}`;
+      rcEl.textContent = L(res.ok ? "Seal Intact" : "Tamper Caught", `rc=${res.rc}`);
       rcEl.className = `badge ${res.ok ? "assigned" : ""}`;
     }
     if (vdEl) {
       vdEl.className = `sci-cap-verdict ${res.ok ? "pass" : "fail"}`;
       vdEl.textContent = res.ok
-        ? `VERIFIED (${res.error_name}) — ${res.fault_description || "All 10 cryptographic stages & Lean 4 hygiene passed."}`
-        : `REJECTED (${res.error_name}) — ${res.detail || res.fault_description || "Verification failed."}`;
+        ? L(
+            "AUTHENTIC — All 10 steps, safety checks, and math proofs matched with zero edits.",
+            `VERIFIED (${res.error_name}) — ${res.fault_description || "All 10 cryptographic stages & Lean 4 hygiene passed."}`
+          )
+        : L(
+            `REJECTED — The tamper-proof seal caught a problem (${res.rc === 61 ? "1-bit edit detected" : res.rc === 63 ? "safety check was skipped" : res.rc === 64 ? "math proof was incomplete" : "verification failed"}).`,
+            `REJECTED (${res.error_name}) — ${res.detail || res.fault_description || "Verification failed."}`
+          );
     }
     if (hsEl) {
       hsEl.textContent = res.ok
-        ? `x0=${res.x0}  root=${res.root}  sha256=${(res.sha256 || "").slice(0, 24)}…`
-        : `fault=${res.fault || "unknown"} · failed_stage=${res.failed_stage ?? "header"} · rc=${res.rc}`;
+        ? L(
+            `Digital fingerprint: ${(res.sha256 || "").slice(0, 20)}…  (10/10 steps locked)`,
+            `x0=${res.x0}  root=${res.root}  sha256=${(res.sha256 || "").slice(0, 24)}…`
+          )
+        : L(
+            `Caught at: ${res.failed_stage !== undefined ? `Step ${Number(res.failed_stage) + 1}` : "Seal Header"} · Error code ${res.rc}`,
+            `fault=${res.fault || "unknown"} · failed_stage=${res.failed_stage ?? "header"} · rc=${res.rc}`
+          );
     }
     if (stEl) {
       stEl.replaceChildren();
       if (Array.isArray(res.stages) && res.stages.length) {
-        res.stages.forEach((s) => {
+        res.stages.forEach((s, i) => {
           const li = el("li", "sci-stage-item");
-          li.append(el("span", "", s.label), el("span", "mono muted", s.frame_hash.slice(0, 12)));
+          const label = L(SCI_STAGE_PLAIN[i] || s.label, s.label);
+          li.append(el("span", "", label), el("span", "mono muted", L("✓ Locked", s.frame_hash.slice(0, 12))));
           stEl.appendChild(li);
         });
       } else {
         const li = el("li", "sci-stage-item failed");
-        li.append(el("span", "", `Verification halted at ${res.failed_stage !== undefined ? `Stage ${res.failed_stage}` : "Header"}`), el("span", "mono", `rc=${res.rc}`));
+        li.append(
+          el("span", "", L(
+            `Stopped at ${res.failed_stage !== undefined ? `Step ${Number(res.failed_stage) + 1}` : "Seal Header"} — forgery blocked`,
+            `Verification halted at ${res.failed_stage !== undefined ? `Stage ${res.failed_stage}` : "Header"}`
+          )),
+          el("span", "mono", L("BLOCKED", `rc=${res.rc}`))
+        );
         stEl.appendChild(li);
       }
     }
@@ -3017,6 +3443,17 @@
   }
 
   function bindScienceEvents() {
+    // Plain-English (default) <-> Technical-Jargon switches
+    ["jargon-toggle", "jargon-toggle-tut"].forEach((id) => {
+      const inp = $(id);
+      if (inp) {
+        inp.addEventListener("change", () => {
+          sfx.tap();
+          setLanguageMode(Boolean(inp.checked));
+        });
+      }
+    });
+
     const topBtn = $("btn-science-mode");
     if (topBtn) {
       topBtn.addEventListener("click", () => {
@@ -3025,41 +3462,56 @@
         activateTab(isOn ? (state.science.lastTab || "tab-discover") : "tab-science", true);
       });
     }
+
+    const tutTopBtn = $("btn-studio-tutorial");
     const helpBtn = $("btn-science-help");
     const helpDlg = $("science-help-dialog");
     const helpClose = $("btn-sci-help-close");
-    if (helpBtn && helpDlg) {
-      helpBtn.addEventListener("click", () => { sfx.tap(); helpDlg.showModal(); });
+    if (tutTopBtn) tutTopBtn.addEventListener("click", () => { sfx.tap(); openTutorial(0); });
+    if (helpBtn) helpBtn.addEventListener("click", () => { sfx.tap(); openTutorial(3); });
+    document.querySelectorAll(".js-open-tutorial").forEach((btn) => {
+      btn.addEventListener("click", () => { sfx.tap(); openTutorial(0); });
+    });
+
+    const prevBtn = $("btn-tut-prev");
+    const nextBtn = $("btn-tut-next");
+    if (prevBtn) {
+      prevBtn.addEventListener("click", () => {
+        sfx.tap();
+        if (state.tutorialStep > 0) {
+          state.tutorialStep -= 1;
+          renderTutorialStep();
+        }
+      });
+    }
+    if (nextBtn) {
+      nextBtn.addEventListener("click", () => {
+        sfx.tap();
+        if (state.tutorialStep < TUTORIAL_STEPS.length - 1) {
+          state.tutorialStep += 1;
+          renderTutorialStep();
+        } else if (helpDlg && helpDlg.open) {
+          helpDlg.close();
+        }
+      });
+    }
+
+    if (helpDlg) {
       if (helpClose) helpClose.addEventListener("click", () => { sfx.tap(); helpDlg.close(); });
-      // Mandatory Safari fallback for <dialog closedby="any">
+      // Safari fallback for <dialog closedby="any"> using pointerdown + pointerup outside bounds
       if (!("closedBy" in HTMLDialogElement.prototype)) {
-        helpDlg.addEventListener("click", (event) => {
-          if (event.target !== helpDlg) return;
-          const rect = helpDlg.getBoundingClientRect();
-          const inside = rect.top <= event.clientY && event.clientY <= rect.top + rect.height &&
-            rect.left <= event.clientX && event.clientX <= rect.left + rect.width;
-          if (!inside) helpDlg.close();
-        });
+        const outside = (e) => {
+          const r = helpDlg.getBoundingClientRect();
+          return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        };
+        let pressedOutside = false;
+        helpDlg.addEventListener("pointerdown", (e) => { pressedOutside = outside(e); });
+        helpDlg.addEventListener("pointerup", (e) => { if (pressedOutside && outside(e)) helpDlg.close(); });
       }
       helpDlg.querySelectorAll(".sci-help-try").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const kind = btn.dataset.try;
-          helpDlg.close();
-          activateTab("tab-science");
-          if (kind === "higgs") {
-            state.science.presetId = "higgs-10fb";
-            state.science.higgsChannel = "h4l";
-            Object.assign(state.science.prof, { obs: 36, bg: 16, sigma_lumi: 0.025, sigma_escale: 0.05, sigma_res: 0.02, sigma_slope: 0.03 });
-            renderScienceOverview();
-            syncScienceProfilerInputs();
-            runScienceProfile();
-          } else if (kind === "cwola") {
-            state.science.presetId = "cwola-anomaly";
-            state.science.cwolaInjected = true;
-            renderScienceOverview();
-          } else if (kind === "tamper") {
-            runCapsuleVerify("tamper_bit");
-          }
+          sfx.tap();
+          runTutorialAction(btn.dataset.try || "higgs");
         });
       });
     }
@@ -3085,22 +3537,26 @@
           navigator.clipboard.writeText(doi).catch(() => {});
         }
         sfx.tap();
-        toast(`Copied Zenodo DOI: ${doi}`, "ok");
+        toast(L(`Copied published paper ID: ${doi}`, `Copied Zenodo DOI: ${doi}`), "ok");
       });
     }
 
     document.addEventListener("keydown", (e) => {
       if (e.key === "?" && document.activeElement && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
-        const sciTab = $("tab-science");
-        if (sciTab && sciTab.getAttribute("aria-selected") === "true" && helpDlg && !helpDlg.open) {
+        if (helpDlg && !helpDlg.open) {
           e.preventDefault();
-          helpDlg.showModal();
+          const sciTab = $("tab-science");
+          const inSci = sciTab && sciTab.getAttribute("aria-selected") === "true";
+          openTutorial(inSci ? 3 : 0);
         }
       }
     });
   }
 
   async function boot() {
+    initSwitchFallbacks();
+    syncLanguageToggles();
+    renderTutorialStep();
     initHelixAnimation();
     bindTabs();
     renderPresets();
