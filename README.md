@@ -180,7 +180,7 @@ TARGET=openwaldo sh scripts/build.sh
 ```
 
 ### 2. Run the Verification Suite & CPU Smoke Test
-Verifies `adamck`, `init`, finite-difference gradient check (`gcheck`), CPU `train`, `eval`, `sample`, BPE roundtrip, bit-exact KV-cache (`kvcmp`), DNA specialist chaining (`growpro`/`trainf`/`spext`/`spchainsamp`), looped-core `OLLMCK03`, Python f64 oracle cross-checks, OpenWALDO BOM negative controls, and (on Linux AArch64) 165-task benchmark, contrast/controller replays, 78-slot SM121 SASS disassembly, and Lean 4 proofs:
+Verifies `adamck`, `init`, finite-difference gradient check (`gcheck`), CPU `train`, `eval`, `sample`, BPE roundtrip, bit-exact KV-cache (`kvcmp`), DNA specialist chaining (`growpro`/`trainf`/`spext`/`spchainsamp`), looped-core `OLLMCK03`, Python f64 oracle cross-checks, OpenWALDO BOM negative controls, and (on Linux AArch64) 165-task benchmark, contrast/controller replays, 78-slot SM121 SASS disassembly, and Lean 4 proofs (sorry_count: 0, native_decide_count: 0, axioms: [propext, Classical.choice, Quot.sound], broken-model negative controls refuted in `docs/proofs/`):
 ```sh
 sh scripts/quickstart-cpu.sh   # 5-second CPU smoke test
 sh scripts/verify-om.sh        # pure-Omega, zero-Python gate (core + 8 pillars + 4 locks + spforge)
