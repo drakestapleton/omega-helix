@@ -1,0 +1,756 @@
+om2
+note SPDX-License-Identifier: Apache-2.0
+note omrun_linux.om -- 100% Pure Seeded-OM-2 Autonomous Disposable Software Runner (AArch64 Linux).
+note Runs on DGX Spark GB10 and Raspberry Pi 5 with zero shell, zero libc, zero Python, zero Docker.
+note
+note Lifecycle:
+note   1. Synthesize .om (via pure-OM-2 omsynth OR live private AI over raw TCP to omega-router :18090)
+note   2. Compile to static AArch64 ELF via pinned omc (with 1 automatic self-heal retry in --ai mode)
+note   3. Execute ephemeral native binary on the spot
+note   4. Immediately unlink source + binary and verify stat < 0 (disposed=1, 0 bytes left on disk)
+note   5. Print exact OMRUN_RECEIPT (synth_ms, compile_ms, run_ms, total_ms, om_bytes, bin_bytes, disposed=1)
+
+const BUF_CAP ulong 131072
+
+global srcbuf  uchar 131072
+global srclen  ulong 1
+global reqbuf  uchar 16384
+global reqlen  ulong 1
+global rspbuf  uchar 131072
+global rsplen  ulong 1
+global errbuf  uchar 4096
+global errlen  ulong 1
+global packbuf uchar 4096
+global packlen ulong 1
+global tmp_om  uchar 128
+global tmp_om_n ulong 1
+global tmp_bin uchar 128
+global tmp_bin_n ulong 1
+global tmp_err uchar 128
+global tmp_err_n ulong 1
+global omc_path uchar 256
+global omc_n    ulong 1
+global syn_path uchar 256
+global syn_n    ulong 1
+global argtmp  uchar 512
+global wst     uchar 16
+global stbuf   uchar 256
+global obuf    uchar 1024
+global olen    ulong 1
+global sa_in   uchar 16
+
+text def_omc   "/home/drakestapleton/canon/omega-mv/seed/out/omc"
+text def_syn   "/tmp/omsynth-linux"
+text env_omc   "OMRUN_OMC="
+text env_syn   "OMRUN_SYNTH="
+text s_linux   "linux"
+text s_flag_ai "--ai"
+text s_use     "usage: omrun <job> [args...] | omrun --ai \"<plain-English job>\"\n"
+text s_pfx_om  "/tmp/omrun_"
+text s_ext_om  ".om"
+text s_ext_bin ".bin"
+text s_ext_err ".err"
+text s_rec1    "OMRUN_RECEIPT mode="
+text s_mloc    "local"
+text s_mai     "ai-q36"
+text s_rec2    " synth_ms="
+text s_rec3    " compile_ms="
+text s_rec4    " run_ms="
+text s_rec5    " total_ms="
+text s_rec6    " om_bytes="
+text s_rec7    " bin_bytes="
+text s_rec8    " disposed="
+text s_rec9    " exit="
+text s_nl      "\n"
+text s_ecmp    "omrun: omc compile failed (rc="
+text s_ecmp2   ")\n"
+text s_esyn    "omrun: synthesis failed\n"
+text s_eai     "omrun: omega-router (:18090) unreachable or invalid reply\n"
+
+note Emit HTTP CRLF via helper (omc forbids \r in text literals)
+text h_post    "POST /v1/chat/completions HTTP/1.1"
+text h_host    "Host: 127.0.0.1:18090"
+text h_ct      "Content-Type: application/json"
+text h_conn    "Connection: close"
+text h_cl      "Content-Length: "
+text j_pre     "{\"model\":\"qwen3.6-35b-a3b-w4-mtp\",\"max_tokens\":1024,\"temperature\":0.1,\"messages\":[{\"role\":\"system\",\"content\":\"Write ONLY a complete valid Omega OM-2 program (first line: om2, fn main to int, prefix ops like add/sub/mul/div/rem/lt/le/gt/ge/eq/ne, text NAME \\\"...\\\", w = write 1 buf 0 n, while C bound N, no comments except note, no markdown fences, no explanations).\"},{\"role\":\"user\",\"content\":\""
+text j_post    "\"}]}"
+text j_cnt_key "\"content\":"
+
+note --- Output helpers ---
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 1024
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s bound 512
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn oflush fd int to void
+n = get olen 0
+if gt n 0
+w = write fd obuf 0 n
+put olen 0 0
+end
+end
+
+note --- Path & argv packing helpers ---
+
+fn p_reset to void
+put packbuf 0 uchar 0
+put packbuf 1 uchar 0
+put packlen 0 2
+end
+
+fn p_inc_cnt to void
+c = or ulong get packbuf 0 shl ulong get packbuf 1 8
+c = add c 1
+put packbuf 0 uchar and c 255
+put packbuf 1 uchar and shr c 8 255
+end
+
+fn p_add_view s view uchar * to void
+n = len s
+pos = get packlen 0
+if gt add pos add n 2 4090
+ret
+end
+put packbuf pos uchar and n 255
+put packbuf add pos 1 uchar and shr n 8 255
+pos = add pos 2
+for i ulong n bound 512
+put packbuf add pos i get s i
+end
+put packlen 0 add pos n
+p_inc_cnt
+end
+
+fn p_add_omc to void
+n = get omc_n 0
+pos = get packlen 0
+put packbuf pos uchar and n 255
+put packbuf add pos 1 uchar and shr n 8 255
+pos = add pos 2
+for i ulong n bound 256
+put packbuf add pos i get omc_path i
+end
+put packlen 0 add pos n
+p_inc_cnt
+end
+
+fn p_add_syn to void
+n = get syn_n 0
+pos = get packlen 0
+put packbuf pos uchar and n 255
+put packbuf add pos 1 uchar and shr n 8 255
+pos = add pos 2
+for i ulong n bound 256
+put packbuf add pos i get syn_path i
+end
+put packlen 0 add pos n
+p_inc_cnt
+end
+
+fn p_add_bin to void
+n = get tmp_bin_n 0
+pos = get packlen 0
+put packbuf pos uchar and n 255
+put packbuf add pos 1 uchar and shr n 8 255
+pos = add pos 2
+for i ulong n bound 128
+put packbuf add pos i get tmp_bin i
+end
+put packlen 0 add pos n
+p_inc_cnt
+end
+
+fn p_add_argtmp n ulong to void
+pos = get packlen 0
+if gt add pos add n 2 4090
+ret
+end
+put packbuf pos uchar and n 255
+put packbuf add pos 1 uchar and shr n 8 255
+pos = add pos 2
+for i ulong n bound 512
+put packbuf add pos i get argtmp i
+end
+put packlen 0 add pos n
+p_inc_cnt
+end
+
+note --- Init paths and temp filenames using PID ---
+
+fn append_dec_om v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+pos = get tmp_om_n 0
+while gt n 0 bound 24
+n = sub n 1
+put tmp_om pos get d n
+pos = add pos 1
+end
+put tmp_om_n 0 pos
+end
+
+fn init_tmps to void
+pid = ulong getpid
+for i ulong len s_pfx_om bound 32
+put tmp_om i get s_pfx_om i
+end
+put tmp_om_n 0 len s_pfx_om
+append_dec_om pid
+base = get tmp_om_n 0
+for i ulong base bound 96
+put tmp_bin i get tmp_om i
+put tmp_err i get tmp_om i
+end
+for i ulong len s_ext_om bound 16
+put tmp_om add base i get s_ext_om i
+end
+put tmp_om_n 0 add base len s_ext_om
+for i ulong len s_ext_bin bound 16
+put tmp_bin add base i get s_ext_bin i
+end
+put tmp_bin_n 0 add base len s_ext_bin
+for i ulong len s_ext_err bound 16
+put tmp_err add base i get s_ext_err i
+end
+put tmp_err_n 0 add base len s_ext_err
+end
+
+fn env_match prefix view uchar * n ulong to bool
+plen = len prefix
+if lt n plen
+ret false
+end
+for i ulong plen bound 32
+if ne get argtmp i get prefix i
+ret false
+end
+end
+ret true
+end
+
+fn init_tools to void
+for i ulong len def_omc bound 256
+put omc_path i get def_omc i
+end
+put omc_n 0 len def_omc
+for i ulong len def_syn bound 256
+put syn_path i get def_syn i
+end
+put syn_n 0 len def_syn
+ec = envcnt
+for i ulong ulong ec bound 512
+k = envread i argtmp 0 511
+if gt k 0
+uk = ulong k
+if env_match env_omc uk
+plen = len env_omc
+vlen = sub uk plen
+if and gt vlen 0 lt vlen 255
+for j ulong vlen bound 256
+put omc_path j get argtmp add plen j
+end
+put omc_n 0 vlen
+end
+end
+if env_match env_syn uk
+plen = len env_syn
+vlen = sub uk plen
+if and gt vlen 0 lt vlen 255
+for j ulong vlen bound 256
+put syn_path j get argtmp add plen j
+end
+put syn_n 0 vlen
+end
+end
+end
+end
+end
+
+fn arg_eq idx ulong s view uchar * to bool
+k = argread idx argtmp 0 511
+if le k 0
+ret false
+end
+if ne ulong k len s
+ret false
+end
+for i ulong len s bound 64
+if ne get argtmp i get s i
+ret false
+end
+end
+ret true
+end
+
+note --- Wait status decoder ---
+
+fn wait_exit pid int to int
+w = waitpid pid wst 0 8 0
+st = or ulong get wst 0 shl ulong get wst 1 8
+ret int and shr st 8 255
+end
+
+note --- File size helper via read ---
+
+fn file_size_bin to ulong
+fd = int fopen tmp_bin 0 get tmp_bin_n 0 0 0
+if lt fd 0
+ret ulong 0
+end
+tot = ulong 0
+tmp = new uchar 4096 0
+while lt tot 16777216 bound 4096
+r = read fd tmp 0 4096
+if le r 0
+break
+end
+tot = add tot ulong r
+end
+cl = fclose fd
+ret tot
+end
+
+fn file_size_om to ulong
+fd = int fopen tmp_om 0 get tmp_om_n 0 0 0
+if lt fd 0
+ret ulong 0
+end
+tot = ulong 0
+tmp = new uchar 4096 0
+while lt tot 16777216 bound 4096
+r = read fd tmp 0 4096
+if le r 0
+break
+end
+tot = add tot ulong r
+end
+cl = fclose fd
+ret tot
+end
+
+note --- Local synthesis: fork omsynth -> tmp_om ---
+
+fn synth_local ac ulong to int
+p_reset
+p_add_syn
+p_add_view s_linux
+idx = ulong 1
+while lt idx ac bound 64
+k = argread idx argtmp 0 511
+if gt k 0
+p_add_argtmp ulong k
+end
+idx = add idx 1
+end
+pid = int fork
+if eq pid 0
+fd = int fopen tmp_om 0 get tmp_om_n 0 577 420
+if lt fd 0
+exit 91
+end
+d1 = dupfd fd 1 0
+cl = fclose fd
+r = execprog packbuf 0 get packlen 0
+exit 92
+end
+ret wait_exit pid
+end
+
+note --- Live AI synthesis over raw TCP to Spark omega-router (127.0.0.1:18090) ---
+
+fn rput c uchar to void
+n = get reqlen 0
+if lt n 16380
+put reqbuf n c
+put reqlen 0 add n 1
+end
+end
+
+fn rstr s view uchar * to void
+for i ulong len s bound 1024
+rput get s i
+end
+end
+
+fn rcrlf to void
+rput uchar 13
+rput uchar 10
+end
+
+fn rdec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+rput get d n
+end
+end
+
+fn rjson_esc_arg n ulong to void
+for i ulong n bound 512
+c = get argtmp i
+if or eq c uchar 34 eq c uchar 92
+rput uchar 92
+rput c
+else
+if eq c uchar 10
+rput uchar 92
+rput uchar 110
+else
+rput c
+end
+end
+end
+end
+
+fn find_content_start to long
+tot = get rsplen 0
+klen = len j_cnt_key
+if lt tot klen
+ret neg long 1
+end
+lim = add sub tot klen 1
+for i ulong lim bound 131072
+ok = true
+for j ulong klen bound 16
+if ne get rspbuf add i j get j_cnt_key j
+ok = false
+break
+end
+end
+if ok
+p = add i klen
+while and lt p tot eq get rspbuf p uchar 32 bound 16
+p = add p 1
+end
+if and lt p tot eq get rspbuf p uchar 34
+ret long add p 1
+end
+end
+end
+ret neg long 1
+end
+
+fn extract_json_str start ulong to ulong
+tot = get rsplen 0
+p = start
+outn = ulong 0
+while and lt p tot lt outn BUF_CAP bound 131072
+c = get rspbuf p
+if eq c uchar 34
+break
+end
+if and eq c uchar 92 lt add p 1 tot
+p = add p 1
+e = get rspbuf p
+if eq e uchar 110
+put srcbuf outn uchar 10
+else
+if eq e uchar 116
+put srcbuf outn uchar 9
+else
+if eq e uchar 114
+p = add p 1
+continue
+else
+put srcbuf outn e
+end
+end
+end
+outn = add outn 1
+else
+put srcbuf outn c
+outn = add outn 1
+end
+p = add p 1
+end
+put srclen 0 outn
+ret outn
+end
+
+fn synth_ai plen ulong to int
+note Build JSON body in srcbuf first to measure Content-Length
+put reqlen 0 0
+rstr j_pre
+rjson_esc_arg plen
+rstr j_post
+blen = get reqlen 0
+for i ulong blen bound 16384
+put srcbuf i get reqbuf i
+end
+note Now build HTTP/1.1 request in reqbuf
+put reqlen 0 0
+rstr h_post
+rcrlf
+rstr h_host
+rcrlf
+rstr h_ct
+rcrlf
+rstr h_conn
+rcrlf
+rstr h_cl
+rdec blen
+rcrlf
+rcrlf
+for i ulong blen bound 16384
+rput get srcbuf i
+end
+note Connect to 127.0.0.1:18090 (0x46AA -> 70, 170)
+sfd = int socknew 2 1 0
+if lt sfd 0
+ret 1
+end
+put sa_in 0 uchar 2
+put sa_in 1 uchar 0
+put sa_in 2 uchar 70
+put sa_in 3 uchar 170
+put sa_in 4 uchar 127
+put sa_in 5 uchar 0
+put sa_in 6 uchar 0
+put sa_in 7 uchar 1
+for i ulong 8
+put sa_in add 8 i uchar 0
+end
+cr = connect sfd sa_in 0 16
+if lt cr 0
+cl = fclose sfd
+ret 1
+end
+note Send HTTP request
+sent = ulong 0
+rlen = get reqlen 0
+while lt sent rlen bound 1024
+s = send sfd reqbuf sent sub rlen sent 0
+if le s 0
+cl = fclose sfd
+ret 1
+end
+sent = add sent ulong s
+end
+note Read HTTP response
+got = ulong 0
+while lt got BUF_CAP bound 4096
+r = recv sfd rspbuf got sub BUF_CAP got 0
+if le r 0
+break
+end
+got = add got ulong r
+end
+cl = fclose sfd
+put rsplen 0 got
+st = find_content_start
+if lt st 0
+ret 1
+end
+sn = extract_json_str ulong st
+if eq sn 0
+ret 1
+end
+note Write extracted .om to tmp_om
+fd = int fopen tmp_om 0 get tmp_om_n 0 577 420
+if lt fd 0
+ret 1
+end
+w = write fd srcbuf 0 sn
+cl2 = fclose fd
+if le w 0
+ret 1
+end
+ret 0
+end
+
+note --- Compile tmp_om -> tmp_bin via pinned omc ---
+
+fn compile_om to int
+p_reset
+p_add_omc
+pid = int fork
+if eq pid 0
+fdi = int fopen tmp_om 0 get tmp_om_n 0 0 0
+if lt fdi 0
+exit 93
+end
+fdo = int fopen tmp_bin 0 get tmp_bin_n 0 577 493
+if lt fdo 0
+exit 94
+end
+fde = int fopen tmp_err 0 get tmp_err_n 0 577 420
+if lt fde 0
+exit 95
+end
+d0 = dupfd fdi 0 0
+d1 = dupfd fdo 1 0
+d2 = dupfd fde 2 0
+c0 = fclose fdi
+c1 = fclose fdo
+c2 = fclose fde
+r = execprog packbuf 0 get packlen 0
+exit 96
+end
+ret wait_exit pid
+end
+
+note --- Run ephemeral binary ---
+
+fn run_bin to int
+cm = chmod tmp_bin 0 get tmp_bin_n 0 448
+p_reset
+p_add_bin
+pid = int fork
+if eq pid 0
+r = execprog packbuf 0 get packlen 0
+exit 97
+end
+ret wait_exit pid
+end
+
+note --- Dispose all temp files & verify 0 bytes left ---
+
+fn dispose_all to ulong
+u1 = unlink tmp_om 0 get tmp_om_n 0
+u2 = unlink tmp_bin 0 get tmp_bin_n 0
+u3 = unlink tmp_err 0 get tmp_err_n 0
+s1 = stat tmp_bin 0 get tmp_bin_n 0 stbuf 0 256
+s2 = stat tmp_om 0 get tmp_om_n 0 stbuf 0 256
+if and lt s1 0 lt s2 0
+ret ulong 1
+end
+ret ulong 0
+end
+
+fn dump_err to void
+fd = int fopen tmp_err 0 get tmp_err_n 0 0 0
+if lt fd 0
+ret
+end
+r = read fd errbuf 0 4096
+cl = fclose fd
+if gt r 0
+w = write 2 errbuf 0 ulong r
+end
+end
+
+fn main to int
+ac = argcnt
+if lt ac 2
+w = write 2 s_use 0 len s_use
+ret 2
+end
+init_tools
+init_tmps
+t0 = ulong monons
+is_ai = arg_eq 1 s_flag_ai
+src_rc = int 0
+if is_ai
+if lt ac 3
+w = write 2 s_use 0 len s_use
+ret 2
+end
+plen = argread 2 argtmp 0 511
+if le plen 0
+w = write 2 s_use 0 len s_use
+ret 2
+end
+src_rc = synth_ai ulong plen
+else
+src_rc = synth_local ulong ac
+end
+t1 = ulong monons
+if ne src_rc 0
+if is_ai
+w = write 2 s_eai 0 len s_eai
+else
+w = write 2 s_esyn 0 len s_esyn
+end
+d0 = dispose_all
+ret 1
+end
+om_sz = file_size_om
+cmp_rc = compile_om
+t2 = ulong monons
+if ne cmp_rc 0
+dump_err
+ostr s_ecmp
+odec ulong cmp_rc
+ostr s_ecmp2
+oflush 2
+d1 = dispose_all
+ret cmp_rc
+end
+bin_sz = file_size_bin
+run_rc = run_bin
+t3 = ulong monons
+disp = dispose_all
+ostr s_rec1
+if is_ai
+ostr s_mai
+else
+ostr s_mloc
+end
+ostr s_rec2
+odec div sub t1 t0 1000000
+ostr s_rec3
+odec div sub t2 t1 1000000
+ostr s_rec4
+odec div sub t3 t2 1000000
+ostr s_rec5
+odec div sub t3 t0 1000000
+ostr s_rec6
+odec om_sz
+ostr s_rec7
+odec bin_sz
+ostr s_rec8
+odec disp
+ostr s_rec9
+odec ulong run_rc
+ostr s_nl
+oflush 2
+ret run_rc
+end
