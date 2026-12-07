@@ -1,0 +1,625 @@
+om2
+note SPDX-License-Identifier: Apache-2.0
+note omsynth.om -- 100% Pure Seeded-OM-2 Disposable Software Synthesizer & OMK01 Unpacker.
+note Compiles identically for Apple Silicon macOS (prepend "target a64macos") and AArch64 Linux.
+note Zero C, zero Python, zero Node, zero external deps.
+
+const OUT_CAP ulong 262144
+const IN_CAP  ulong 262144
+
+global obuf    uchar 262144
+global olen    ulong 1
+global inbuf   uchar 262144
+global mot_a   ushort 512
+global mot_b   ushort 512
+global stk     ushort 2048
+global arg0    uchar 512
+global arg1    uchar 512
+global arg2    uchar 512
+global arg3    uchar 512
+global nums    long 64
+global nnums   ulong 1
+global ismac   ulong 1
+
+text t_macos   "macos"
+text t_linux   "linux"
+text t_fib     "fib"
+text t_fib2    "fibonacci"
+text t_primes  "primes"
+text t_prime   "prime"
+text t_wc      "wc"
+text t_wc2     "wordcount"
+text t_hash    "hash"
+text t_hash2   "checksum"
+text t_hex     "hex"
+text t_stats   "stats"
+text t_sum     "sum"
+text t_bench   "bench"
+text t_omk     "omk"
+
+text h_mac     "target a64macos\n"
+text h_om2     "om2\nnote disposable native binary synthesized by omsynth.om\n"
+text s_min_i64 "9223372036854775808"
+text s_err_use "usage: omsynth <macos|linux> <fib|primes|wc|hash|hex|stats|bench|omk> [args...]\n"
+text s_err_omk "omsynth: invalid OMK01 file\n"
+text s_err_job "omsynth: unknown job (try fib, primes, wc, hash, hex, stats, bench, omk)\n"
+
+text tpl_u64 "fn print_u64 v ulong to void\nd = new uchar 24 0\nn = ulong 0\nx = v\nput d n uchar add rem x 10 48\nn = add n 1\nx = div x 10\nwhile gt x 0 bound 24\nput d n uchar add rem x 10 48\nn = add n 1\nx = div x 10\nend\nob = new uchar 24 0\nk = ulong 0\nwhile gt n 0 bound 24\nn = sub n 1\nput ob k get d n\nk = add k 1\nend\nw = write 1 ob 0 k\nend\n"
+
+text tpl_i64 "text s_neg \"-\"\nfn print_i64 v long to void\nif lt v 0\nw = write 1 s_neg 0 1\nprint_u64 ulong neg v\nelse\nprint_u64 ulong v\nend\nend\n"
+
+text tpl_fib_a "text s_p \"fib(\"\ntext s_m \") = \"\ntext s_nl \"\\n\"\n"
+text tpl_fib_b "fn calc_fib n ulong to ulong\nrequires le n 93\nensures ge result 0\nif eq n 0\nret ulong 0\nend\na = ulong 0\nb = ulong 1\ni = ulong 1\nwhile lt i n bound 100\nt = add a b\na = b\nb = t\ni = add i 1\nend\nret b\nend\nfn main to int\nn = ulong "
+text tpl_fib_c "\nr = calc_fib n\nw1 = write 1 s_p 0 len s_p\nprint_u64 n\nw2 = write 1 s_m 0 len s_m\nprint_u64 r\nw3 = write 1 s_nl 0 1\nret 0\nend\n"
+
+text tpl_pr_a "text s_p \"primes(<= \"\ntext s_m \") = \"\ntext s_nl \"\\n\"\n"
+text tpl_pr_b "fn is_prime x ulong to bool\nrequires ge x 2\nif eq x 2\nret true\nend\nif eq rem x 2 0\nret false\nend\nd = ulong 3\nwhile le mul d d x bound 100000\nif eq rem x d 0\nret false\nend\nd = add d 2\nend\nret true\nend\nfn count_primes lim ulong to ulong\nrequires le lim 500000\nc = ulong 0\nx = ulong 2\nwhile le x lim bound 500005\nif is_prime x\nc = add c 1\nend\nx = add x 1\nend\nret c\nend\nfn main to int\nn = ulong "
+text tpl_pr_c "\nc = count_primes n\nw1 = write 1 s_p 0 len s_p\nprint_u64 n\nw2 = write 1 s_m 0 len s_m\nprint_u64 c\nw3 = write 1 s_nl 0 1\nret 0\nend\n"
+
+text tpl_wc_a "text fpath \""
+text tpl_wc_b "\"\ntext s_l \"lines=\"\ntext s_w \" words=\"\ntext s_b \" bytes=\"\ntext s_err \"wc: cannot open file\\n\"\ntext s_nl \"\\n\"\nglobal rbuf uchar 65536\n"
+text tpl_wc_c "fn is_ws c uchar to bool\nif eq c uchar 32\nret true\nend\nif eq c uchar 10\nret true\nend\nif eq c uchar 9\nret true\nend\nif eq c uchar 13\nret true\nend\nret false\nend\nfn main to int\nfd = int fopen fpath 0 len fpath 0 0\nif lt fd 0\ne = write 2 s_err 0 len s_err\nret 1\nend\nlines = ulong 0\nwords = ulong 0\nbytes = ulong 0\ninw = false\ndone = false\nwhile not done bound 100000\nr = read fd rbuf 0 65536\nif le r 0\ndone = true\nelse\nn = ulong r\nbytes = add bytes n\nfor i ulong n bound 65536\nc = get rbuf i\nif eq c uchar 10\nlines = add lines 1\nend\nif is_ws c\ninw = false\nelse\nif not inw\nwords = add words 1\ninw = true\nend\nend\nend\nend\nend\ncl = fclose fd\nw1 = write 1 s_l 0 len s_l\nprint_u64 lines\nw2 = write 1 s_w 0 len s_w\nprint_u64 words\nw3 = write 1 s_b 0 len s_b\nprint_u64 bytes\nw4 = write 1 s_nl 0 1\nret 0\nend\n"
+
+text tpl_hs_a "text payload \""
+text tpl_hs_b "\"\ntext s_p \"fnv1a64=0x\"\ntext s_nl \"\\n\"\nfn main to int\nh = ulong 14695981039346656037\nfor i ulong len payload bound 65536\nh = xor h ulong get payload i\nh = mul h ulong 1099511628211\nend\nw1 = write 1 s_p 0 len s_p\nhx = new uchar 16 0\nfor i ulong 16\nsh = mul sub 15 i 4\nnib = and shr h sh 15\nif lt nib 10\nput hx i uchar add nib 48\nelse\nput hx i uchar add sub nib 10 97\nend\nend\nw2 = write 1 hx 0 16\nw3 = write 1 s_nl 0 1\nret 0\nend\n"
+
+text tpl_hx_a "text payload \""
+text tpl_hx_b "\"\ntext s_nl \"\\n\"\nfn main to int\nhx = new uchar 2 0\nfor i ulong len payload bound 65536\nb = ulong get payload i\nhi = and shr b 4 15\nlo = and b 15\nif lt hi 10\nput hx 0 uchar add hi 48\nelse\nput hx 0 uchar add sub hi 10 97\nend\nif lt lo 10\nput hx 1 uchar add lo 48\nelse\nput hx 1 uchar add sub lo 10 97\nend\nw = write 1 hx 0 2\nend\nw2 = write 1 s_nl 0 1\nret 0\nend\n"
+
+text tpl_st_a "text s_c \"count=\"\ntext s_s \" sum=\"\ntext s_mn \" min=\"\ntext s_mx \" max=\"\ntext s_av \" mean=\"\ntext s_nl \"\\n\"\n"
+text tpl_st_b "fn main to int\na = new long "
+text tpl_st_c " 0\n"
+text tpl_st_p1 "put a "
+text tpl_st_p2 " long "
+text tpl_st_d "sum = long 0\nmn = get a 0\nmx = get a 0\nfor i ulong "
+text tpl_st_e " bound 64\nv = get a i\nsum = add sum v\nif lt v mn\nmn = v\nend\nif gt v mx\nmx = v\nend\nend\nmean = div sum long "
+text tpl_st_f "\nw1 = write 1 s_c 0 len s_c\nprint_u64 ulong "
+text tpl_st_g "\nw2 = write 1 s_s 0 len s_s\nprint_i64 sum\nw3 = write 1 s_mn 0 len s_mn\nprint_i64 mn\nw4 = write 1 s_mx 0 len s_mx\nprint_i64 mx\nw5 = write 1 s_av 0 len s_av\nprint_i64 mean\nw6 = write 1 s_nl 0 1\nret 0\nend\n"
+
+text tpl_bn_a "text s_p \"bench iters=\"\ntext s_s \" acc=\"\ntext s_t \" ns=\"\ntext s_nl \"\\n\"\n"
+text tpl_bn_b "fn main to int\nn = ulong "
+text tpl_bn_c "\nt0 = ulong monons\nacc = ulong 14695981039346656037\ni = ulong 0\nwhile lt i n bound 100000000\nacc = mul xor acc i ulong 1099511628211\ni = add i 1\nend\nt1 = ulong monons\nw1 = write 1 s_p 0 len s_p\nprint_u64 n\nw2 = write 1 s_s 0 len s_s\nprint_u64 acc\nw3 = write 1 s_t 0 len s_t\nprint_u64 sub t1 t0\nw4 = write 1 s_nl 0 1\nret 0\nend\n"
+
+note --- Output buffer helpers ---
+
+fn oput c uchar to void
+n = get olen 0
+if lt n OUT_CAP
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s bound 8192
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn oidec v long to void
+if lt v 0
+oput uchar 45
+if eq v -9223372036854775808
+ostr s_min_i64
+ret
+end
+odec ulong neg v
+else
+odec ulong v
+end
+end
+
+fn arg_get which ulong i ulong to uchar
+if eq which 0
+ret get arg0 i
+end
+if eq which 1
+ret get arg1 i
+end
+if eq which 2
+ret get arg2 i
+end
+ret get arg3 i
+end
+
+fn oesc_arg which ulong n ulong to void
+for i ulong n bound 512
+c = arg_get which i
+if eq c uchar 34
+oput uchar 92
+oput uchar 34
+else
+if eq c uchar 92
+oput uchar 92
+oput uchar 92
+else
+if eq c uchar 10
+oput uchar 92
+oput uchar 110
+else
+if eq c uchar 9
+oput uchar 92
+oput uchar 116
+else
+oput c
+end
+end
+end
+end
+end
+end
+
+fn oflush fd int to int
+n = get olen 0
+p = ulong 0
+while lt p n bound 4096
+r = write fd obuf p sub n p
+if le r 0
+ret 1
+end
+p = add p ulong r
+end
+put olen 0 0
+ret 0
+end
+
+note --- String & parsing helpers ---
+
+fn to_low c uchar to uchar
+if and ge c uchar 65 le c uchar 90
+ret add c uchar 32
+end
+ret c
+end
+
+fn slice_eq which ulong alen ulong b view uchar * to bool
+if ne alen len b
+ret false
+end
+for i ulong alen bound 512
+if ne to_low arg_get which i to_low get b i
+ret false
+end
+end
+ret true
+end
+
+fn has_word which ulong hlen ulong pat view uchar * to bool
+plen = len pat
+if or eq plen 0 gt plen hlen
+ret false
+end
+lim = add sub hlen plen 1
+for i ulong lim bound 512
+ok = true
+for j ulong plen bound 64
+if ne to_low arg_get which add i j to_low get pat j
+ok = false
+break
+end
+end
+if ok
+ret true
+end
+end
+ret false
+end
+
+fn parse_u64 which ulong n ulong defv ulong to ulong
+v = ulong 0
+seen = false
+for i ulong n bound 512
+c = arg_get which i
+if and ge c uchar 48 le c uchar 57
+v = add mul v 10 ulong sub c uchar 48
+seen = true
+else
+if seen
+break
+end
+end
+end
+if seen
+ret v
+end
+ret defv
+end
+
+fn parse_i64 which ulong n ulong to long
+negf = false
+v = ulong 0
+seen = false
+for i ulong n bound 512
+c = arg_get which i
+if and not seen eq c uchar 45
+negf = true
+else
+if and ge c uchar 48 le c uchar 57
+v = add mul v 10 ulong sub c uchar 48
+seen = true
+else
+if seen
+break
+end
+end
+end
+end
+if not seen
+ret long 0
+end
+if negf
+ret neg long v
+end
+ret long v
+end
+
+note --- Emitters ---
+
+fn emit_hdr to void
+if eq get ismac 0 1
+ostr h_mac
+end
+ostr h_om2
+end
+
+fn gen_fib nval ulong to void
+emit_hdr
+ostr tpl_fib_a
+ostr tpl_u64
+ostr tpl_fib_b
+odec nval
+ostr tpl_fib_c
+end
+
+fn gen_primes nval ulong to void
+emit_hdr
+ostr tpl_pr_a
+ostr tpl_u64
+ostr tpl_pr_b
+odec nval
+ostr tpl_pr_c
+end
+
+fn gen_wc plen ulong to void
+emit_hdr
+ostr tpl_wc_a
+oesc_arg 2 plen
+ostr tpl_wc_b
+ostr tpl_u64
+ostr tpl_wc_c
+end
+
+fn gen_hash tlen ulong to void
+emit_hdr
+ostr tpl_hs_a
+oesc_arg 2 tlen
+ostr tpl_hs_b
+end
+
+fn gen_hex tlen ulong to void
+emit_hdr
+ostr tpl_hx_a
+oesc_arg 2 tlen
+ostr tpl_hx_b
+end
+
+fn gen_stats to void
+cnt = get nnums 0
+emit_hdr
+ostr tpl_st_a
+ostr tpl_u64
+ostr tpl_i64
+ostr tpl_st_b
+odec cnt
+ostr tpl_st_c
+for i ulong cnt bound 64
+ostr tpl_st_p1
+odec i
+ostr tpl_st_p2
+oidec get nums i
+oput uchar 10
+end
+ostr tpl_st_d
+odec cnt
+ostr tpl_st_e
+odec cnt
+ostr tpl_st_f
+odec cnt
+ostr tpl_st_g
+end
+
+fn gen_bench nval ulong to void
+emit_hdr
+ostr tpl_bn_a
+ostr tpl_u64
+ostr tpl_bn_b
+odec nval
+ostr tpl_bn_c
+end
+
+note --- OMK01 Motif-DAG Unpacker (exact omkc.om wire layout) ---
+
+fn ib_r16 off ulong to ulong
+lo = ulong get inbuf off
+hi = ulong get inbuf add off 1
+ret or lo shl hi 8
+end
+
+fn ib_r32 off ulong to ulong
+b0 = ulong get inbuf off
+b1 = ulong get inbuf add off 1
+b2 = ulong get inbuf add off 2
+b3 = ulong get inbuf add off 3
+ret or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn expand_tok tok ulong nmot ulong to int
+sp = ulong 1
+put stk 0 ushort tok
+while gt sp 0 bound 8192
+sp = sub sp 1
+cur = ulong get stk sp
+if lt cur 256
+oput uchar cur
+else
+midx = sub cur 256
+if ge midx nmot
+ret 61
+end
+if ge add sp 2 2048
+ret 61
+end
+put stk sp get mot_b midx
+put stk add sp 1 get mot_a midx
+sp = add sp 2
+end
+end
+ret 0
+end
+
+fn check_omk_magic to bool
+if ne get inbuf 0 uchar 79
+ret false
+end
+if ne get inbuf 1 uchar 77
+ret false
+end
+if ne get inbuf 2 uchar 75
+ret false
+end
+if ne get inbuf 3 uchar 48
+ret false
+end
+if ne get inbuf 4 uchar 49
+ret false
+end
+ret true
+end
+
+fn read_omk_file plen ulong to long
+fd = int fopen arg2 0 plen 0 0
+if lt fd 0
+ret neg long 1
+end
+tot = ulong 0
+while lt tot IN_CAP bound 1024
+r = read fd inbuf tot sub IN_CAP tot
+if le r 0
+break
+end
+tot = add tot ulong r
+end
+cl = fclose fd
+ret long tot
+end
+
+fn unpack_omk plen ulong to int
+rtot = read_omk_file plen
+if lt rtot 16
+e = write 2 s_err_omk 0 len s_err_omk
+ret 61
+end
+tot = ulong rtot
+if not check_omk_magic
+e = write 2 s_err_omk 0 len s_err_omk
+ret 61
+end
+nmot = ib_r32 8
+ntok = ib_r32 12
+if gt nmot 512
+e = write 2 s_err_omk 0 len s_err_omk
+ret 61
+end
+pos = add 16 mul nmot 4
+if gt pos tot
+e = write 2 s_err_omk 0 len s_err_omk
+ret 61
+end
+for m ulong nmot bound 512
+put mot_a m ushort ib_r16 add 16 mul m 4
+put mot_b m ushort ib_r16 add 18 mul m 4
+end
+if eq get ismac 0 1
+ostr h_mac
+end
+bitbuf = ulong 0
+bitcnt = ulong 0
+t = ulong 0
+while lt t ntok bound 262144
+while lt bitcnt 10 bound 4
+if ge pos tot
+e = write 2 s_err_omk 0 len s_err_omk
+ret 61
+end
+bitbuf = or bitbuf shl ulong get inbuf pos bitcnt
+bitcnt = add bitcnt 8
+pos = add pos 1
+end
+tok = and bitbuf 1023
+bitbuf = shr bitbuf 10
+bitcnt = sub bitcnt 10
+rc = expand_tok tok nmot
+if ne rc 0
+e = write 2 s_err_omk 0 len s_err_omk
+ret 61
+end
+t = add t 1
+end
+ret 0
+end
+
+note --- Main dispatch ---
+
+fn main to int
+ac = argcnt
+if lt ac 3
+w = write 2 s_err_use 0 len s_err_use
+ret 2
+end
+n0 = argread 1 arg0 0 511
+if le n0 0
+w = write 2 s_err_use 0 len s_err_use
+ret 2
+end
+if slice_eq 0 ulong n0 t_macos
+put ismac 0 1
+else
+if slice_eq 0 ulong n0 t_linux
+put ismac 0 0
+else
+w = write 2 s_err_use 0 len s_err_use
+ret 2
+end
+end
+n1 = argread 2 arg1 0 511
+if le n1 0
+w = write 2 s_err_use 0 len s_err_use
+ret 2
+end
+n2 = long 0
+if ge ac 4
+n2 = argread 3 arg2 0 511
+if lt n2 0
+n2 = long 0
+end
+end
+
+if slice_eq 1 ulong n1 t_omk
+if eq n2 0
+w = write 2 s_err_omk 0 len s_err_omk
+ret 61
+end
+rc = unpack_omk ulong n2
+if ne rc 0
+ret rc
+end
+ret oflush 1
+end
+
+if or or slice_eq 1 ulong n1 t_fib slice_eq 1 ulong n1 t_fib2 has_word 1 ulong n1 t_fib
+v = ulong 40
+if gt n2 0
+v = parse_u64 2 ulong n2 40
+else
+v = parse_u64 1 ulong n1 40
+end
+gen_fib v
+ret oflush 1
+end
+
+if or or slice_eq 1 ulong n1 t_primes slice_eq 1 ulong n1 t_prime has_word 1 ulong n1 t_prime
+v = ulong 10000
+if gt n2 0
+v = parse_u64 2 ulong n2 10000
+else
+v = parse_u64 1 ulong n1 10000
+end
+gen_primes v
+ret oflush 1
+end
+
+if or or slice_eq 1 ulong n1 t_wc slice_eq 1 ulong n1 t_wc2 has_word 1 ulong n1 t_wc2
+if eq n2 0
+w = write 2 s_err_use 0 len s_err_use
+ret 2
+end
+gen_wc ulong n2
+ret oflush 1
+end
+
+if or or slice_eq 1 ulong n1 t_hash slice_eq 1 ulong n1 t_hash2 has_word 1 ulong n1 t_hash
+if eq n2 0
+for i ulong ulong n1 bound 512
+put arg2 i get arg1 i
+end
+n2 = n1
+end
+gen_hash ulong n2
+ret oflush 1
+end
+
+if or slice_eq 1 ulong n1 t_hex has_word 1 ulong n1 t_hex
+if eq n2 0
+for i ulong ulong n1 bound 512
+put arg2 i get arg1 i
+end
+n2 = n1
+end
+gen_hex ulong n2
+ret oflush 1
+end
+
+if or or slice_eq 1 ulong n1 t_stats slice_eq 1 ulong n1 t_sum has_word 1 ulong n1 t_stats
+cnt = ulong 0
+idx = ulong 3
+while and lt idx ulong ac lt cnt 64 bound 64
+k = argread idx arg3 0 511
+if gt k 0
+put nums cnt parse_i64 3 ulong k
+cnt = add cnt 1
+end
+idx = add idx 1
+end
+if eq cnt 0
+put nums 0 long 10
+put nums 1 long 20
+put nums 2 long 30
+cnt = ulong 3
+end
+put nnums 0 cnt
+gen_stats
+ret oflush 1
+end
+
+if or slice_eq 1 ulong n1 t_bench has_word 1 ulong n1 t_bench
+v = ulong 10000000
+if gt n2 0
+v = parse_u64 2 ulong n2 10000000
+else
+v = parse_u64 1 ulong n1 10000000
+end
+gen_bench v
+ret oflush 1
+end
+
+w = write 2 s_err_job 0 len s_err_job
+ret 2
+end

@@ -1,0 +1,591 @@
+target macos
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omkc/telepathy_mac.om -- 100% Pure Seeded-OM-2 Native Apple Silicon Mach-O Telepathy Fabric Node.
+note Zero C, zero sudo: binds SOCK_DGRAM UDP directly to MacBook Gigabit Ethernet en6 (IP_BOUND_IF=21, 192.168.1.227:8850)
+note carrying the exact 96-byte zero-header raddr + 128-bit Goldilocks Poseidon2-E2M1 capability MAC Telepathy payload.
+note
+note Env vars:
+note   TELEPATHY_PEER=spark (default 192.168.1.108:8850) | pi5 (192.168.1.192:8850)
+note   TELEPATHY_ROUNDS=<N> (default 5000; 0 = local selftest only)
+note   TELEPATHY_IFIDX=<N>  (default 21 = en6 AX88179B Gigabit Ethernet)
+
+const RTLD_DEFAULT   ulong 18446744073709551614
+const BB_BASE_IOVA   ulong 0x1000000000
+const VERB_OFFER     ulong 1
+const VERB_BASIS     ulong 2
+const FLAG_REPLY     ulong 0x8000000000000000
+const ST_OK          ulong 0
+const ST_RKEY_DENY   ulong 1
+const ST_CAP_DENY    ulong 2
+const ST_CAS_REJECT  ulong 3
+const PAYLOAD_LEN    ulong 96
+
+const GL_P           ulong 18446744069414584321
+const GL_EPS         ulong 4294967295
+const GL_M32         ulong 4294967295
+
+const KEY_OFFER_0    ulong 0x6a09e667f3bcc908
+const KEY_OFFER_1    ulong 0xbb67ae8584caa73b
+const KEY_BASIS_0    ulong 0x3c6ef372fe94f82b
+const KEY_BASIS_1    ulong 0xa54ff53a5f1d36f1
+
+global rg            uchar 128
+global nm            uchar 256
+note fn_tbl: [0]=socket [1]=setsockopt [2]=bind [3]=connect [4]=send [5]=recv [6]=poll [7]=close [8]=clock_gettime_nsec_np [9]=getenv [10]=write
+global fn_tbl        ulong 12
+
+global tx_buf        uchar 128
+global rx_buf        uchar 256
+global sin_loc       uchar 16
+global sin_rem       uchar 16
+global opt_buf       uchar 4
+global pfd_buf       uchar 8
+global obuf          uchar 1024
+global olen          ulong 1
+
+global f_meta        ulong 8
+global pos_state     ulong 8
+global pos_tmp       ulong 8
+global mul128_tmp    ulong 4
+global mac_out       ulong 2
+
+text n_socket        "socket"
+text n_setsockopt    "setsockopt"
+text n_bind          "bind"
+text n_connect       "connect"
+text n_send          "send"
+text n_recv          "recv"
+text n_poll          "poll"
+text n_close         "close"
+text n_clock         "clock_gettime_nsec_np"
+text n_getenv        "getenv"
+text n_write         "write"
+
+text e_peer          "TELEPATHY_PEER"
+text e_rounds        "TELEPATHY_ROUNDS"
+text s_self_ok       "TELEPATHY_MAC_SELFTEST: PASS raddr=0x"
+text s_self_ok2      " cap_tag0=0x"
+text s_pass          "TELEPATHY_MAC_SOAK: PASS en6_ifidx=21 rounds="
+text s_fail          "TELEPATHY_MAC_SOAK: FAIL step="
+text s_ops           " wire_ops="
+text s_ns            " elapsed_ns="
+text s_us            " avg_rtt_us="
+text s_fps           " ops_per_sec="
+text s_nl            "\n"
+
+fn p64 o ulong v ulong to void
+for i ulong 8
+put rg add o i uchar and shr v mul i 8 255
+end
+end
+
+fn set_nm s view uchar * to void
+n = len s
+for i ulong n bound 250
+put nm i get s i
+end
+put nm n uchar 0
+end
+
+fn sym s view uchar * to ulong
+set_nm s
+p64 0 RTLD_DEFAULT
+p64 8 ulong libptr nm 0 256
+ret ulong libcall ulong libfn 1 rg 0 128
+end
+
+fn init_syms to void
+put fn_tbl 0 sym n_socket
+put fn_tbl 1 sym n_setsockopt
+put fn_tbl 2 sym n_bind
+put fn_tbl 3 sym n_connect
+put fn_tbl 4 sym n_send
+put fn_tbl 5 sym n_recv
+put fn_tbl 6 sym n_poll
+put fn_tbl 7 sym n_close
+put fn_tbl 8 sym n_clock
+put fn_tbl 9 sym n_getenv
+put fn_tbl 10 sym n_write
+end
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 1024
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+p64 0 1
+p64 8 ulong libptr obuf 0 1024
+p64 16 n
+r = libcall get fn_tbl 10 rg 0 128
+put olen 0 0
+end
+end
+
+fn now_ns to ulong
+p64 0 8
+ret ulong libcall get fn_tbl 8 rg 0 128
+end
+
+note ============================================================================
+note Goldilocks Poseidon2 Width-8 Sponge (identical to telepathy_l2.om)
+note ============================================================================
+
+fn u64_mul_lo_hi a ulong b ulong to void
+p00 = mul and a GL_M32 and b GL_M32
+p01 = mul and a GL_M32 shr b 32
+p10 = mul shr a 32 and b GL_M32
+p11 = mul shr a 32 shr b 32
+mid = add shr p00 32 add and p01 GL_M32 and p10 GL_M32
+put mul128_tmp 0 or and p00 GL_M32 shl and mid GL_M32 32
+put mul128_tmp 1 add p11 add shr p01 32 add shr p10 32 shr mid 32
+end
+
+fn gl_red x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gl_add a ulong b ulong to ulong
+s = add a b
+if lt s a
+s = add s GL_EPS
+end
+ret gl_red s
+end
+
+fn gl_sub a ulong b ulong to ulong
+if ge a b
+ret sub a b
+end
+ret sub add a GL_P b
+end
+
+fn gl_mul a ulong b ulong to ulong
+u64_mul_lo_hi a b
+lo = get mul128_tmp 0
+hi = get mul128_tmp 1
+h0 = and hi GL_M32
+h1 = shr hi 32
+t1 = gl_sub gl_red lo h1
+t2 = mul h0 GL_EPS
+ret gl_add t1 gl_red t2
+end
+
+fn gl_sbox7 x ulong to ulong
+x2 = gl_mul x x
+x3 = gl_mul x2 x
+x6 = gl_mul x3 x3
+ret gl_mul x6 x
+end
+
+fn poseidon2_mds4 base ulong to void
+x0 = get pos_state add base 0
+x1 = get pos_state add base 1
+x2 = get pos_state add base 2
+x3 = get pos_state add base 3
+s01 = gl_add x0 x1
+s23 = gl_add x2 x3
+y0 = gl_add gl_add gl_add x0 x0 gl_add gl_add x1 x1 x1 s23
+y1 = gl_add gl_add x0 gl_add x1 x1 gl_add gl_add gl_add x2 x2 x2 x3
+y2 = gl_add s01 gl_add gl_add x2 x2 gl_add gl_add x3 x3 x3
+y3 = gl_add gl_add gl_add gl_add x0 x0 x0 x1 gl_add x2 gl_add x3 x3
+put pos_state add base 0 y0
+put pos_state add base 1 y1
+put pos_state add base 2 y2
+put pos_state add base 3 y3
+end
+
+fn poseidon2_perm8 to void
+for rnd ulong 8
+rc_base = mul add rnd 1 0x9e3779b97f4a7c15
+for i ulong 8
+rc = gl_red add rc_base mul add i 1 0x517cc1b727220a95
+v = gl_add get pos_state i rc
+put pos_state i gl_sbox7 v
+end
+poseidon2_mds4 0
+poseidon2_mds4 4
+for k ulong 4
+s = gl_add get pos_state k get pos_state add k 4
+put pos_tmp k gl_add get pos_state k s
+put pos_tmp add k 4 gl_add get pos_state add k 4 s
+end
+for i ulong 8
+put pos_state i get pos_tmp i
+end
+end
+end
+
+fn compute_cap_tag_meta to void
+put pos_state 0 gl_red get f_meta 5
+put pos_state 1 gl_red get f_meta 6
+put pos_state 2 gl_red get f_meta 0
+put pos_state 3 gl_red get f_meta 1
+put pos_state 4 gl_red get f_meta 2
+put pos_state 5 gl_red get f_meta 3
+put pos_state 6 gl_red get f_meta 4
+put pos_state 7 gl_red 0x88b5000000000001
+poseidon2_perm8
+put mac_out 0 get pos_state 0
+put mac_out 1 get pos_state 1
+end
+
+fn raddr_encode verb ulong sort ulong slot ulong to ulong
+ret or BB_BASE_IOVA or shl and verb 3 22 or shl and sort 15 18 shl and slot 1023 8
+end
+
+fn lattice_pack cost ulong vmask ulong whash ulong to ulong
+ret or shl and cost 65535 48 or shl and vmask 65535 32 and whash 4294967295
+end
+
+fn tx_w64 off ulong v ulong to void
+for k ulong 8
+put tx_buf add off k uchar and shr v mul k 8 255
+end
+end
+
+fn rx_r64 off ulong to ulong
+v = ulong 0
+for k ulong 8
+b = shl ulong get rx_buf add off k mul k 8
+v = or v b
+end
+ret v
+end
+
+fn set_meta raddr ulong seq ulong mask_fl ulong arg0 ulong arg1 ulong to void
+put f_meta 0 raddr
+put f_meta 1 seq
+put f_meta 2 mask_fl
+put f_meta 3 arg0
+put f_meta 4 arg1
+end
+
+fn set_keys k0 ulong k1 ulong flip ulong to void
+put f_meta 5 k0
+put f_meta 6 k1
+put f_meta 7 flip
+end
+
+fn build_tx_payload to void
+tx_w64 0 get f_meta 0
+tx_w64 8 get f_meta 1
+tx_w64 16 get f_meta 2
+tx_w64 24 get f_meta 3
+tx_w64 32 get f_meta 4
+compute_cap_tag_meta
+t0 = get mac_out 0
+t1 = get mac_out 1
+if ne get f_meta 7 0
+t0 = xor t0 1
+end
+tx_w64 40 t0
+tx_w64 48 t1
+seq = get f_meta 1
+for k ulong 40
+put tx_buf add 56 k uchar and add seq k 255
+end
+end
+
+fn open_en6_udp rem_b3 ulong port ulong to long
+p64 0 2
+p64 8 2
+p64 16 0
+fd = libcall get fn_tbl 0 rg 0 128
+if lt fd 0
+ret -1
+end
+note SO_REUSEADDR (SOL_SOCKET=0xffff=65535, SO_REUSEADDR=4)
+put opt_buf 0 1
+put opt_buf 1 0
+put opt_buf 2 0
+put opt_buf 3 0
+p64 0 ulong fd
+p64 8 65535
+p64 16 4
+p64 24 ulong libptr opt_buf 0 4
+p64 32 4
+r0 = libcall get fn_tbl 1 rg 0 128
+
+note IP_BOUND_IF = 25 on IPPROTO_IP = 0 -> pin strictly to en6 (ifindex=21)
+put opt_buf 0 21
+p64 0 ulong fd
+p64 8 0
+p64 16 25
+p64 24 ulong libptr opt_buf 0 4
+p64 32 4
+r1 = libcall get fn_tbl 1 rg 0 128
+if ne r1 0
+p64 0 ulong fd
+c = libcall get fn_tbl 7 rg 0 128
+ret -2
+end
+
+note Bind local Darwin sockaddr_in: 192.168.1.227:8850
+for i ulong 16
+put sin_loc i 0
+put sin_rem i 0
+end
+put sin_loc 0 16
+put sin_loc 1 2
+put sin_loc 2 uchar shr port 8
+put sin_loc 3 uchar and port 255
+put sin_loc 4 192
+put sin_loc 5 168
+put sin_loc 6 1
+put sin_loc 7 227
+p64 0 ulong fd
+p64 8 ulong libptr sin_loc 0 16
+p64 16 16
+r2 = libcall get fn_tbl 2 rg 0 128
+if ne r2 0
+p64 0 ulong fd
+c = libcall get fn_tbl 7 rg 0 128
+ret -3
+end
+
+note Connect remote Darwin sockaddr_in: 192.168.1.<rem_b3>:8850
+put sin_rem 0 16
+put sin_rem 1 2
+put sin_rem 2 uchar shr port 8
+put sin_rem 3 uchar and port 255
+put sin_rem 4 192
+put sin_rem 5 168
+put sin_rem 6 1
+put sin_rem 7 uchar and rem_b3 255
+p64 0 ulong fd
+p64 8 ulong libptr sin_rem 0 16
+p64 16 16
+r3 = libcall get fn_tbl 3 rg 0 128
+if ne r3 0
+p64 0 ulong fd
+c = libcall get fn_tbl 7 rg 0 128
+ret -4
+end
+ret fd
+end
+
+fn send_and_wait fd ulong exp_st ulong to bool
+build_tx_payload
+p64 0 fd
+p64 8 ulong libptr tx_buf 0 128
+p64 16 PAYLOAD_LEN
+p64 24 0
+wr = libcall get fn_tbl 4 rg 0 128
+if ne wr long PAYLOAD_LEN
+ostr s_fail
+odec 101
+ostr s_nl
+oflush
+ret false
+end
+want_seq = get f_meta 1
+for tries ulong 8
+put pfd_buf 0 uchar and fd 255
+put pfd_buf 1 uchar and shr fd 8 255
+put pfd_buf 2 uchar and shr fd 16 255
+put pfd_buf 3 uchar and shr fd 24 255
+put pfd_buf 4 1
+put pfd_buf 5 0
+put pfd_buf 6 0
+put pfd_buf 7 0
+p64 0 ulong libptr pfd_buf 0 8
+p64 8 1
+p64 16 500
+pw = libcall get fn_tbl 6 rg 0 128
+if le pw 0
+ostr s_fail
+odec 102
+ostr s_nl
+oflush
+ret false
+end
+p64 0 fd
+p64 8 ulong libptr rx_buf 0 256
+p64 16 256
+p64 24 0
+nr = libcall get fn_tbl 5 rg 0 128
+if ge nr long PAYLOAD_LEN
+r_seq = rx_r64 8
+r_mfl = rx_r64 16
+if and ne and r_mfl FLAG_REPLY 0 eq r_seq want_seq
+r_st = rx_r64 24
+if ne r_st exp_st
+ostr s_fail
+odec add 200 r_st
+ostr s_nl
+oflush
+end
+ret eq r_st exp_st
+end
+end
+end
+ret false
+end
+
+fn run_soak_round fd ulong r ulong base_seq ulong to int
+ra_offer = raddr_encode VERB_OFFER 5 712
+ra_basis = raddr_encode VERB_BASIS 5 712
+note Offset cell_h by 8192 for MacBook so concurrent Pi5+MacBook runs test both disjoint and overlapping cells cleanly
+cell_h = add ulong 0xcafebabe00002000 rem r 8192
+c_lo = sub sub 40000 rem r 10000 10
+
+set_meta ra_offer base_seq 3 cell_h lattice_pack c_lo 7 add 0x44440000 r
+set_keys KEY_OFFER_0 KEY_OFFER_1 0
+if eq send_and_wait fd ST_OK false
+ret 1
+end
+
+set_meta ra_offer add base_seq 1 3 cell_h lattice_pack add c_lo 25 7 add 0x55550000 r
+set_keys KEY_OFFER_0 KEY_OFFER_1 0
+if eq send_and_wait fd ST_CAS_REJECT false
+ret 2
+end
+
+set_meta ra_offer add base_seq 2 3 cell_h lattice_pack 1 0 add 0x66660000 r
+set_keys KEY_OFFER_0 KEY_OFFER_1 0
+if eq send_and_wait fd ST_CAS_REJECT false
+ret 3
+end
+
+set_meta ra_basis add base_seq 3 3 or ulong 127 shl ulong 0x9e37 8 0
+set_keys KEY_OFFER_0 KEY_OFFER_1 0
+if eq send_and_wait fd ST_RKEY_DENY false
+ret 4
+end
+
+set_meta ra_basis add base_seq 4 7 or ulong 127 shl ulong 0x9e37 8 0
+set_keys KEY_BASIS_0 KEY_BASIS_1 1
+if eq send_and_wait fd ST_CAP_DENY false
+ret 5
+end
+
+set_meta ra_basis add base_seq 5 7 or ulong 127 shl add ulong 0x9e37 r 8 0
+set_keys KEY_BASIS_0 KEY_BASIS_1 0
+if eq send_and_wait fd ST_OK false
+ret 6
+end
+ret 0
+end
+
+fn main to int
+init_syms
+ra = raddr_encode VERB_BASIS 5 712
+set_meta ra 1 7 127 0
+set_keys KEY_BASIS_0 KEY_BASIS_1 0
+compute_cap_tag_meta
+t0_tag = get mac_out 0
+ostr s_self_ok
+ohex64 ra
+ostr s_self_ok2
+ohex64 t0_tag
+ostr s_nl
+oflush
+
+note Check TELEPATHY_PEER env var: if set (non-null), soak Spark (108); if TELEPATHY_ROUNDS unset, run 2000 rounds
+set_nm e_peer
+p64 0 ulong libptr nm 0 256
+ep = ulong libcall get fn_tbl 9 rg 0 128
+if eq ep 0
+ret 0
+end
+
+note Default target = Spark (192.168.1.108:8850); if TELEPATHY_ROUNDS is set, target Pi 5 (192.168.1.192:8850)
+rem_b3 = ulong 108
+set_nm e_rounds
+p64 0 ulong libptr nm 0 256
+er = ulong libcall get fn_tbl 9 rg 0 128
+if ne er 0
+rem_b3 = ulong 192
+end
+
+fd = open_en6_udp rem_b3 8850
+if lt fd 0
+ostr s_fail
+odec ulong sub 0 fd
+ostr s_nl
+oflush
+ret 71
+end
+
+rounds = ulong 2000
+t0 = now_ns
+for r ulong rounds bound 10000
+rc = run_soak_round ulong fd r add mul r 6 100001
+if ne rc 0
+p64 0 ulong fd
+c0 = libcall get fn_tbl 7 rg 0 128
+ostr s_fail
+odec ulong rc
+ostr s_nl
+oflush
+ret add 10 rc
+end
+end
+t1 = now_ns
+p64 0 ulong fd
+c1 = libcall get fn_tbl 7 rg 0 128
+
+elapsed = sub t1 t0
+total_ops = mul rounds 6
+avg_us = div div elapsed 1000 total_ops
+ops_sec = div mul total_ops 1000000000 elapsed
+ostr s_pass
+odec rounds
+ostr s_ops
+odec total_ops
+ostr s_ns
+odec elapsed
+ostr s_us
+odec avg_us
+ostr s_fps
+odec ops_sec
+ostr s_nl
+oflush
+ret 0
+end

@@ -1,0 +1,1001 @@
+om2
+note SPDX-License-Identifier: Apache-2.0
+note tools/omkc/telepathy_l2.om -- 100% Pure Seeded-OM-2 Layer-2 (EtherType 0x88B5) Zero-Header Telepathy Fabric.
+note Zero IP, zero UDP, zero TCP, zero Linux RDMA/rxe, zero C, zero libc.
+note Wire layout is byte-identical to bare-metal Aienux SPARK.EFI Realtek 8127 MMIO TX/RX frames:
+note   [0..6]    dst MAC
+note   [6..12]   src MAC
+note   [12..14]  EtherType 0x88 0xB5 (IEEE 802.1 Local Experimental)
+note   [14..22]  raddr (u64 LE) = BB_BASE_IOVA | (Verb_2b << 22) | (Sort_4b << 18) | (Slot_10b << 8)
+note   [22..30]  seq (u64 LE)
+note   [30..38]  peer_rkey_mask (u64 LE) | flags (bit 63 = REPLY)
+note   [38..46]  arg0 (u64 LE: OFFER ast_hash | BASIS e8m0+(seed<<8) | REPLY status)
+note   [46..54]  arg1 (u64 LE: OFFER lattice_word | REPLY lattice_word_or_ver)
+note   [54..70]  cap_tag (128-bit Goldilocks Poseidon2-E2M1 {1,2,3} per-aperture capability MAC)
+note   [70..110] 40-byte payload (NVFP4 2:4 sparse row / .omk motif payload)
+
+const BB_CELLS       ulong 16384
+const BB_CELL_SZ     ulong 256
+const BB_BASE_IOVA   ulong 0x1000000000
+
+const VERB_ASK       ulong 0
+const VERB_OFFER     ulong 1
+const VERB_BASIS     ulong 2
+const VERB_KV        ulong 3
+
+const FLAG_REPLY     ulong 0x8000000000000000
+const MASK_LOW       ulong 0x000000000000000f
+
+const ST_OK          ulong 0
+const ST_RKEY_DENY   ulong 1
+const ST_CAP_DENY    ulong 2
+const ST_CAS_REJECT  ulong 3
+const ST_VERB_ERR    ulong 4
+
+const FRAME_LEN      ulong 110
+const PAYLOAD_LEN    ulong 96
+const AF_PACKET      int 17
+const SOCK_RAW_NB    int 526339
+const SOCK_DGRAM_NB  int 526338
+const ETH_P_88B5_BE  int 46472
+
+const GL_P           ulong 18446744069414584321
+const GL_EPS         ulong 4294967295
+const GL_M32         ulong 4294967295
+
+note Independent 128-bit per-aperture capability secrets (ASK/OFFER vs BASIS)
+const KEY_OFFER_0    ulong 0x6a09e667f3bcc908
+const KEY_OFFER_1    ulong 0xbb67ae8584caa73b
+const KEY_BASIS_0    ulong 0x3c6ef372fe94f82b
+const KEY_BASIS_1    ulong 0xa54ff53a5f1d36f1
+
+global bb_mem        uchar 4194304
+global bb_lattice    ulong 16384
+global basis_mat     uchar 65536
+global basis_ver     uint 1024
+
+global tx_frame      uchar 256
+global rx_frame      uchar 2048
+global sll_buf       uchar 20
+global sin_buf       uchar 16
+global one_buf       uchar 4
+global pfd_buf       uchar 16
+global dst_mac       uchar 6
+global src_mac       uchar 6
+global argb          uchar 128
+global obuf          uchar 1024
+global olen          ulong 1
+
+note f_meta: [0]=raddr [1]=seq [2]=mask_fl [3]=arg0 [4]=arg1 [5]=key0 [6]=key1 [7]=flip
+global f_meta        ulong 8
+global pos_state     ulong 8
+global pos_tmp       ulong 8
+global mul128_tmp    ulong 4
+global mac_out       ulong 2
+
+global st_ok         ulong 1
+global st_rkey_deny  ulong 1
+global st_cap_deny   ulong 1
+global st_cas_rej    ulong 1
+global st_graft_ok   ulong 1
+global st_l2_rx      ulong 1
+global st_udp_rx     ulong 1
+
+text c_serve         "serve"
+text c_fabric        "fabric"
+text c_soak          "soak"
+text s_self_ok       "TELEPATHY_L2_SELFTEST: PASS raddr=0x"
+text s_self_ok2      " cap_tag0=0x"
+text s_srv_start     "TELEPATHY_L2_SERVE_START ifindex="
+text s_fab_start     "TELEPATHY_FABRIC_START ifindex="
+text s_srv_done      "TELEPATHY_L2_SERVE_DONE frames="
+text s_fab_done      "TELEPATHY_FABRIC_DONE frames="
+text s_l2_c          " l2_frames="
+text s_udp_c         " udp_frames="
+text s_soak_pass     "TELEPATHY_L2_SOAK: PASS rounds="
+text s_soak_fail     "TELEPATHY_L2_SOAK: FAIL step="
+text s_frames        " wire_ops="
+text s_ok            " ok="
+text s_cas_rej       " cas_rej="
+text s_rkey          " rkey_deny="
+text s_cap           " cap_deny="
+text s_graft         " graft_ok="
+text s_ns            " elapsed_ns="
+text s_us            " avg_rtt_us="
+text s_fps           " ops_per_sec="
+text s_nl            "\n"
+
+fn oput c uchar to void
+n = get olen 0
+if lt n 1024
+put obuf n c
+put olen 0 add n 1
+end
+end
+
+fn ostr s view uchar * to void
+for i ulong len s
+oput get s i
+end
+end
+
+fn odec v ulong to void
+d = new uchar 24 0
+n = ulong 0
+x = v
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+while gt x 0 bound 24
+put d n uchar add rem x 10 48
+n = add n 1
+x = div x 10
+end
+while gt n 0 bound 24
+n = sub n 1
+oput get d n
+end
+end
+
+fn ohex64 v ulong to void
+for i ulong 16
+sh = mul sub 15 i 4
+nib = and shr v sh 15
+if lt nib 10
+oput uchar add nib 48
+else
+oput uchar add sub nib 10 97
+end
+end
+end
+
+fn oflush to void
+n = get olen 0
+if gt n 0
+r = write 1 obuf 0 n
+put olen 0 0
+end
+end
+
+fn arg_eq idx ulong target view uchar * to bool
+n = argread idx argb 0 127
+if ne n long len target
+ret false
+end
+for i ulong len target
+if ne get argb i get target i
+ret false
+end
+end
+ret true
+end
+
+fn arg_u64 idx ulong to ulong
+n = argread idx argb 0 63
+if le n 0
+ret 0
+end
+acc = ulong 0
+for i ulong ulong n bound 20
+c = ulong get argb i
+if or lt c 48 gt c 57
+ret 0
+end
+acc = add mul acc 10 sub c 48
+end
+ret acc
+end
+
+fn hex_nib c ulong to ulong
+if and ge c 48 le c 57
+ret sub c 48
+end
+if and ge c 97 le c 102
+ret add 10 sub c 97
+end
+if and ge c 65 le c 70
+ret add 10 sub c 65
+end
+ret 255
+end
+
+fn arg_mac idx ulong dst_is_src bool to bool
+n = argread idx argb 0 63
+if ne n 12
+ret false
+end
+for i ulong 6
+hi = hex_nib ulong get argb mul i 2
+lo = hex_nib ulong get argb add mul i 2 1
+if or gt hi 15 gt lo 15
+ret false
+end
+b = uchar or shl hi 4 lo
+if dst_is_src
+put src_mac i b
+else
+put dst_mac i b
+end
+end
+ret true
+end
+
+note ============================================================================
+note Goldilocks Poseidon2 Width-8 Sponge (sbox = x^7, E2M1 {1,2,3} MDS)
+note ============================================================================
+
+fn u64_mul_lo_hi a ulong b ulong to void
+p00 = mul and a GL_M32 and b GL_M32
+p01 = mul and a GL_M32 shr b 32
+p10 = mul shr a 32 and b GL_M32
+p11 = mul shr a 32 shr b 32
+mid = add shr p00 32 add and p01 GL_M32 and p10 GL_M32
+put mul128_tmp 0 or and p00 GL_M32 shl and mid GL_M32 32
+put mul128_tmp 1 add p11 add shr p01 32 add shr p10 32 shr mid 32
+end
+
+fn gl_red x ulong to ulong
+if ge x GL_P
+ret sub x GL_P
+end
+ret x
+end
+
+fn gl_add a ulong b ulong to ulong
+s = add a b
+if lt s a
+s = add s GL_EPS
+end
+ret gl_red s
+end
+
+fn gl_sub a ulong b ulong to ulong
+if ge a b
+ret sub a b
+end
+ret sub add a GL_P b
+end
+
+fn gl_mul a ulong b ulong to ulong
+u64_mul_lo_hi a b
+lo = get mul128_tmp 0
+hi = get mul128_tmp 1
+h0 = and hi GL_M32
+h1 = shr hi 32
+t1 = gl_sub gl_red lo h1
+t2 = mul h0 GL_EPS
+ret gl_add t1 gl_red t2
+end
+
+fn gl_sbox7 x ulong to ulong
+x2 = gl_mul x x
+x3 = gl_mul x2 x
+x6 = gl_mul x3 x3
+ret gl_mul x6 x
+end
+
+fn poseidon2_mds4 base ulong to void
+x0 = get pos_state add base 0
+x1 = get pos_state add base 1
+x2 = get pos_state add base 2
+x3 = get pos_state add base 3
+s01 = gl_add x0 x1
+s23 = gl_add x2 x3
+y0 = gl_add gl_add gl_add x0 x0 gl_add gl_add x1 x1 x1 s23
+y1 = gl_add gl_add x0 gl_add x1 x1 gl_add gl_add gl_add x2 x2 x2 x3
+y2 = gl_add s01 gl_add gl_add x2 x2 gl_add gl_add x3 x3 x3
+y3 = gl_add gl_add gl_add gl_add x0 x0 x0 x1 gl_add x2 gl_add x3 x3
+put pos_state add base 0 y0
+put pos_state add base 1 y1
+put pos_state add base 2 y2
+put pos_state add base 3 y3
+end
+
+fn poseidon2_perm8 to void
+for rnd ulong 8
+rc_base = mul add rnd 1 0x9e3779b97f4a7c15
+for i ulong 8
+rc = gl_red add rc_base mul add i 1 0x517cc1b727220a95
+v = gl_add get pos_state i rc
+put pos_state i gl_sbox7 v
+end
+poseidon2_mds4 0
+poseidon2_mds4 4
+for k ulong 4
+s = gl_add get pos_state k get pos_state add k 4
+put pos_tmp k gl_add get pos_state k s
+put pos_tmp add k 4 gl_add get pos_state add k 4 s
+end
+for i ulong 8
+put pos_state i get pos_tmp i
+end
+end
+end
+
+fn compute_cap_tag_meta to void
+put pos_state 0 gl_red get f_meta 5
+put pos_state 1 gl_red get f_meta 6
+put pos_state 2 gl_red get f_meta 0
+put pos_state 3 gl_red get f_meta 1
+put pos_state 4 gl_red get f_meta 2
+put pos_state 5 gl_red get f_meta 3
+put pos_state 6 gl_red get f_meta 4
+put pos_state 7 gl_red 0x88b5000000000001
+poseidon2_perm8
+put mac_out 0 get pos_state 0
+put mac_out 1 get pos_state 1
+end
+
+note ============================================================================
+note Telepathy Zero-Header raddr, rkey, Lattice CAS & NVFP4 Graft (OmkBaseProofs)
+note ============================================================================
+
+fn raddr_encode verb ulong sort ulong slot ulong to ulong
+v = and verb 3
+s = and sort 15
+m = and slot 1023
+ret or BB_BASE_IOVA or shl v 22 or shl s 18 shl m 8
+end
+
+fn raddr_verb raddr ulong to ulong
+ret and shr sub raddr BB_BASE_IOVA 22 3
+end
+
+fn raddr_slot raddr ulong to ulong
+ret and shr sub raddr BB_BASE_IOVA 8 1023
+end
+
+fn rkey_check raddr ulong peer_rkey_mask ulong to bool
+v = raddr_verb raddr
+bit = shl ulong 1 v
+ret ne and peer_rkey_mask bit 0
+end
+
+fn lattice_pack cost ulong vmask ulong whash ulong to ulong
+c = and cost 65535
+m = and vmask 65535
+h = and whash 4294967295
+ret or shl c 48 or shl m 32 h
+end
+
+fn lattice_cost w ulong to ulong
+ret and shr w 48 65535
+end
+
+fn lattice_vmask w ulong to ulong
+ret and shr w 32 65535
+end
+
+fn bb_cas_offer_word ast_hash ulong word ulong to bool
+idx = and ast_hash 16383
+cur = get bb_lattice idx
+cost = lattice_cost word
+vmask = lattice_vmask word
+cur_cost = lattice_cost cur
+if and ne cur 0 ge cost cur_cost
+ret false
+end
+if eq vmask 0
+ret false
+end
+put bb_lattice idx word
+base = mul idx BB_CELL_SZ
+put bb_mem base uchar and cost 255
+put bb_mem add base 1 uchar and shr cost 8 255
+put bb_mem add base 2 uchar and vmask 255
+put bb_mem add base 3 uchar and shr vmask 8 255
+ret true
+end
+
+fn graft_nvfp4_row raddr ulong peer_rkey_mask ulong e8m0 ulong seed ulong to bool
+if eq rkey_check raddr peer_rkey_mask false
+ret false
+end
+if ne raddr_verb raddr VERB_BASIS
+ret false
+end
+row = raddr_slot raddr
+off = mul row 64
+for k ulong 64
+v = add seed mul k 37
+put basis_mat add off k uchar and xor v e8m0 255
+end
+put basis_mat add off 40 uchar and e8m0 255
+put basis_ver row add get basis_ver row 1
+ret true
+end
+
+note ============================================================================
+note Layer-2 0x88B5 Frame Serialization & Socket Helpers
+note ============================================================================
+
+fn tx_w64 off ulong v ulong to void
+for k ulong 8
+put tx_frame add off k uchar and shr v mul k 8 255
+end
+end
+
+fn rx_r64 off ulong to ulong
+v = ulong 0
+for k ulong 8
+b = shl ulong get rx_frame add off k mul k 8
+v = or v b
+end
+ret v
+end
+
+fn set_meta raddr ulong seq ulong mask_fl ulong arg0 ulong arg1 ulong to void
+put f_meta 0 raddr
+put f_meta 1 seq
+put f_meta 2 mask_fl
+put f_meta 3 arg0
+put f_meta 4 arg1
+end
+
+fn set_keys k0 ulong k1 ulong flip ulong to void
+put f_meta 5 k0
+put f_meta 6 k1
+put f_meta 7 flip
+end
+
+fn build_tx_frame_meta to void
+for i ulong 6
+put tx_frame i get dst_mac i
+put tx_frame add 6 i get src_mac i
+end
+put tx_frame 12 0x88
+put tx_frame 13 0xb5
+tx_w64 14 get f_meta 0
+tx_w64 22 get f_meta 1
+tx_w64 30 get f_meta 2
+tx_w64 38 get f_meta 3
+tx_w64 46 get f_meta 4
+compute_cap_tag_meta
+t0 = get mac_out 0
+t1 = get mac_out 1
+if ne get f_meta 7 0
+t0 = xor t0 1
+end
+tx_w64 54 t0
+tx_w64 62 t1
+seq = get f_meta 1
+for k ulong 40
+put tx_frame add 70 k uchar and add seq k 255
+end
+end
+
+fn open_l2_sock ifindex ulong to int
+fd = socknew AF_PACKET SOCK_RAW_NB ETH_P_88B5_BE
+if lt fd 0
+ret -1
+end
+for i ulong 20
+put sll_buf i 0
+end
+put sll_buf 0 17
+put sll_buf 1 0
+put sll_buf 2 0x88
+put sll_buf 3 0xb5
+put sll_buf 4 uchar and ifindex 255
+put sll_buf 5 uchar and shr ifindex 8 255
+put sll_buf 6 uchar and shr ifindex 16 255
+put sll_buf 7 uchar and shr ifindex 24 255
+r = bind int fd sll_buf 0 20
+if ne r 0
+c = fclose int fd
+ret -2
+end
+ret int fd
+end
+
+fn verify_aperture_tag_meta got0 ulong got1 ulong to bool
+m = and get f_meta 2 MASK_LOW
+if eq m 7
+set_keys KEY_BASIS_0 KEY_BASIS_1 0
+else
+if eq m 3
+set_keys KEY_OFFER_0 KEY_OFFER_1 0
+else
+ret false
+end
+end
+compute_cap_tag_meta
+if ne get mac_out 0 got0
+ret false
+end
+if ne get mac_out 1 got1
+ret false
+end
+ret true
+end
+
+note ============================================================================
+note Server Mode: Host 4 MiB Holographic Blackboard + NVFP4 Basis over L2 0x88B5
+note ============================================================================
+
+fn handle_one_frame fd int to bool
+raddr = rx_r64 14
+seq = rx_r64 22
+mask_fl = rx_r64 30
+if ne and mask_fl FLAG_REPLY 0
+ret false
+end
+arg0 = rx_r64 38
+arg1 = rx_r64 46
+for i ulong 6
+put dst_mac i get rx_frame add 6 i
+put src_mac i get rx_frame i
+end
+set_meta raddr seq mask_fl arg0 arg1
+status = ST_VERB_ERR
+out_val = ulong 0
+m = and mask_fl MASK_LOW
+if eq verify_aperture_tag_meta rx_r64 54 rx_r64 62 false
+status = ST_CAP_DENY
+put st_cap_deny 0 add get st_cap_deny 0 1
+else
+if eq rkey_check raddr m false
+status = ST_RKEY_DENY
+put st_rkey_deny 0 add get st_rkey_deny 0 1
+else
+v = raddr_verb raddr
+if eq v VERB_OFFER
+if bb_cas_offer_word arg0 arg1
+status = ST_OK
+out_val = get bb_lattice and arg0 16383
+put st_ok 0 add get st_ok 0 1
+else
+status = ST_CAS_REJECT
+out_val = get bb_lattice and arg0 16383
+put st_cas_rej 0 add get st_cas_rej 0 1
+end
+else
+if eq v VERB_BASIS
+if graft_nvfp4_row raddr m and arg0 255 shr arg0 8
+status = ST_OK
+out_val = ulong get basis_ver raddr_slot raddr
+put st_graft_ok 0 add get st_graft_ok 0 1
+else
+status = ST_RKEY_DENY
+put st_rkey_deny 0 add get st_rkey_deny 0 1
+end
+end
+end
+end
+end
+set_meta raddr seq or m FLAG_REPLY status out_val
+if eq m 7
+set_keys KEY_BASIS_0 KEY_BASIS_1 0
+else
+set_keys KEY_OFFER_0 KEY_OFFER_1 0
+end
+build_tx_frame_meta
+wr = write int fd tx_frame 0 FRAME_LEN
+ret true
+end
+
+fn run_serve ifindex ulong max_frames ulong to int
+fd = open_l2_sock ifindex
+if lt fd 0
+ret 71
+end
+ostr s_srv_start
+odec ifindex
+ostr s_nl
+oflush
+
+handled = ulong 0
+while lt handled max_frames bound 1000000
+w = waitio int fd 1 30000000000
+if le w 0
+break
+end
+n = read int fd rx_frame 0 2048
+if and ge n long FRAME_LEN and eq get rx_frame 12 0x88 eq get rx_frame 13 0xb5
+if handle_one_frame fd
+handled = add handled 1
+end
+end
+end
+
+c = fclose int fd
+ostr s_srv_done
+odec handled
+ostr s_ok
+odec get st_ok 0
+ostr s_cas_rej
+odec get st_cas_rej 0
+ostr s_rkey
+odec get st_rkey_deny 0
+ostr s_cap
+odec get st_cap_deny 0
+ostr s_graft
+odec get st_graft_ok 0
+ostr s_nl
+oflush
+ret 0
+end
+
+note ============================================================================
+note Client Soak Mode: 6 Physical L2 0x88B5 Ops/Round Across Wire
+note ============================================================================
+
+fn is_rx_88b5 n long to bool
+if lt n long FRAME_LEN
+ret false
+end
+if ne get rx_frame 12 0x88
+ret false
+end
+ret eq get rx_frame 13 0xb5
+end
+
+fn send_and_wait fd int exp_st ulong to bool
+build_tx_frame_meta
+wr = write int fd tx_frame 0 FRAME_LEN
+if ne wr long FRAME_LEN
+ret false
+end
+want_seq = get f_meta 1
+deadline = add ulong monons 1000000000
+while lt ulong monons deadline bound 2048
+w = waitio int fd 1 200000000
+if le w 0
+ret false
+end
+n = read int fd rx_frame 0 2048
+if is_rx_88b5 n
+r_seq = rx_r64 22
+r_mfl = rx_r64 30
+if ne and r_mfl FLAG_REPLY 0
+if eq r_seq want_seq
+ret eq rx_r64 38 exp_st
+end
+end
+end
+end
+ret false
+end
+
+fn run_soak_round fd int r ulong base_seq ulong to int
+ra_offer = raddr_encode VERB_OFFER 5 712
+ra_basis = raddr_encode VERB_BASIS 5 712
+cell_h = add ulong 0xdeadbeef00000000 rem r 16384
+c_lo = sub sub 50000 rem r 10000 10
+
+note 1. Positive OFFER CAS (must win: ST_OK)
+set_meta ra_offer base_seq 3 cell_h lattice_pack c_lo 7 add 0x11110000 r
+set_keys KEY_OFFER_0 KEY_OFFER_1 0
+if eq send_and_wait fd ST_OK false
+ret 1
+end
+
+note 2. Negative OFFER CAS regressing cost (must reject: ST_CAS_REJECT)
+set_meta ra_offer add base_seq 1 3 cell_h lattice_pack add c_lo 25 7 add 0x22220000 r
+set_keys KEY_OFFER_0 KEY_OFFER_1 0
+if eq send_and_wait fd ST_CAS_REJECT false
+ret 2
+end
+
+note 3. Negative OFFER CAS unverified vmask=0 (must reject: ST_CAS_REJECT)
+set_meta ra_offer add base_seq 2 3 cell_h lattice_pack 1 0 add 0x33330000 r
+set_keys KEY_OFFER_0 KEY_OFFER_1 0
+if eq send_and_wait fd ST_CAS_REJECT false
+ret 3
+end
+
+note 4. Negative Control RKEY_DENY: valid ASK/OFFER key (mask=3) attempting VERB_BASIS graft
+set_meta ra_basis add base_seq 3 3 or ulong 127 shl ulong 0x9e37 8 0
+set_keys KEY_OFFER_0 KEY_OFFER_1 0
+if eq send_and_wait fd ST_RKEY_DENY false
+ret 4
+end
+
+note 5. Negative Control CAP_TAG_DENY: forged mask=7 with 1-bit flipped Poseidon2 tag
+set_meta ra_basis add base_seq 4 7 or ulong 127 shl ulong 0x9e37 8 0
+set_keys KEY_BASIS_0 KEY_BASIS_1 1
+if eq send_and_wait fd ST_CAP_DENY false
+ret 5
+end
+
+note 6. Positive BASIS NVFP4 2:4 sparse weight graft with valid BASIS capability (mask=7)
+set_meta ra_basis add base_seq 5 7 or ulong 127 shl add ulong 0x9e37 r 8 0
+set_keys KEY_BASIS_0 KEY_BASIS_1 0
+if eq send_and_wait fd ST_OK false
+ret 6
+end
+ret 0
+end
+
+fn run_soak ifindex ulong rounds ulong to int
+fd = open_l2_sock ifindex
+if lt fd 0
+ret 71
+end
+t0 = ulong monons
+for r ulong rounds bound 100000
+rc = run_soak_round fd r add mul r 6 1
+if ne rc 0
+c = fclose int fd
+ostr s_soak_fail
+odec ulong rc
+ostr s_nl
+oflush
+ret add 10 rc
+end
+end
+
+t1 = ulong monons
+elapsed = sub t1 t0
+total_ops = mul rounds 6
+avg_us = div div elapsed 1000 total_ops
+ops_sec = div mul total_ops 1000000000 elapsed
+c = fclose int fd
+
+ostr s_soak_pass
+odec rounds
+ostr s_frames
+odec total_ops
+ostr s_ns
+odec elapsed
+ostr s_us
+odec avg_us
+ostr s_fps
+odec ops_sec
+ostr s_nl
+oflush
+ret 0
+end
+
+note ============================================================================
+note Local Selftest
+note ============================================================================
+
+fn run_selftest to int
+ra = raddr_encode VERB_BASIS 5 712
+set_meta ra 1 7 127 0
+set_keys KEY_BASIS_0 KEY_BASIS_1 0
+compute_cap_tag_meta
+t0 = get mac_out 0
+t1 = get mac_out 1
+if eq verify_aperture_tag_meta t0 t1 false
+ret 1
+end
+if verify_aperture_tag_meta xor t0 1 t1
+ret 2
+end
+if rkey_check ra 3
+ret 3
+end
+if eq bb_cas_offer_word 0xdeadbeef12345678 lattice_pack 42 7 0x11112222 false
+ret 4
+end
+if bb_cas_offer_word 0xdeadbeef12345678 lattice_pack 55 7 0x33334444
+ret 5
+end
+if eq graft_nvfp4_row ra 7 127 0x9e37 false
+ret 6
+end
+ostr s_self_ok
+ohex64 ra
+ostr s_self_ok2
+ohex64 t0
+ostr s_nl
+oflush
+ret 0
+end
+
+fn open_udp_sock peer_ip ulong port ulong to int
+fd = socknew 2 SOCK_DGRAM_NB 0
+if lt fd 0
+ret -1
+end
+for i ulong 4
+put one_buf i 0
+end
+put one_buf 0 1
+ro = sockopt int fd 1 2 one_buf 0 4
+for i ulong 16
+put sin_buf i 0
+end
+put sin_buf 0 2
+put sin_buf 2 uchar shr port 8
+put sin_buf 3 uchar and port 255
+r = bind int fd sin_buf 0 16
+if ne r 0
+c = fclose int fd
+ret -2
+end
+put sin_buf 4 uchar and shr peer_ip 24 255
+put sin_buf 5 uchar and shr peer_ip 16 255
+put sin_buf 6 uchar and shr peer_ip 8 255
+put sin_buf 7 uchar and peer_ip 255
+r2 = connect int fd sin_buf 0 16
+if ne r2 0
+c = fclose int fd
+ret -3
+end
+ret int fd
+end
+
+fn arg_hex32 idx ulong to ulong
+n = argread idx argb 0 63
+if ne n 8
+ret 0
+end
+acc = ulong 0
+for i ulong 8
+nib = hex_nib ulong get argb i
+if gt nib 15
+ret 0
+end
+acc = or shl acc 4 nib
+end
+ret acc
+end
+
+fn handle_udp_frame ufd int to bool
+raddr = rx_r64 0
+seq = rx_r64 8
+mask_fl = rx_r64 16
+if ne and mask_fl FLAG_REPLY 0
+ret false
+end
+arg0 = rx_r64 24
+arg1 = rx_r64 32
+set_meta raddr seq mask_fl arg0 arg1
+status = ST_VERB_ERR
+out_val = ulong 0
+m = and mask_fl MASK_LOW
+if eq verify_aperture_tag_meta rx_r64 40 rx_r64 48 false
+status = ST_CAP_DENY
+put st_cap_deny 0 add get st_cap_deny 0 1
+else
+if eq rkey_check raddr m false
+status = ST_RKEY_DENY
+put st_rkey_deny 0 add get st_rkey_deny 0 1
+else
+v = raddr_verb raddr
+if eq v VERB_OFFER
+if bb_cas_offer_word arg0 arg1
+status = ST_OK
+out_val = get bb_lattice and arg0 16383
+put st_ok 0 add get st_ok 0 1
+else
+status = ST_CAS_REJECT
+out_val = get bb_lattice and arg0 16383
+put st_cas_rej 0 add get st_cas_rej 0 1
+end
+else
+if eq v VERB_BASIS
+if graft_nvfp4_row raddr m and arg0 255 shr arg0 8
+status = ST_OK
+out_val = ulong get basis_ver raddr_slot raddr
+put st_graft_ok 0 add get st_graft_ok 0 1
+else
+status = ST_RKEY_DENY
+put st_rkey_deny 0 add get st_rkey_deny 0 1
+end
+end
+end
+end
+end
+set_meta raddr seq or m FLAG_REPLY status out_val
+if eq m 7
+set_keys KEY_BASIS_0 KEY_BASIS_1 0
+else
+set_keys KEY_OFFER_0 KEY_OFFER_1 0
+end
+build_tx_frame_meta
+wr = write int ufd tx_frame 14 PAYLOAD_LEN
+ret true
+end
+
+fn set_pfd slot ulong fd int to void
+off = mul slot 8
+u = ulong fd
+put pfd_buf off uchar and u 255
+put pfd_buf add off 1 uchar and shr u 8 255
+put pfd_buf add off 2 uchar and shr u 16 255
+put pfd_buf add off 3 uchar and shr u 24 255
+put pfd_buf add off 4 1
+put pfd_buf add off 5 0
+put pfd_buf add off 6 0
+put pfd_buf add off 7 0
+end
+
+fn run_fabric ifindex ulong peer_ip ulong port ulong max_frames ulong to int
+lfd = open_l2_sock ifindex
+if lt lfd 0
+ret 71
+end
+ufd = open_udp_sock peer_ip port
+if lt ufd 0
+c0 = fclose int lfd
+ret 72
+end
+ostr s_fab_start
+odec ifindex
+ostr s_nl
+oflush
+
+handled = ulong 0
+while lt handled max_frames bound 1000000
+set_pfd 0 lfd
+set_pfd 1 ufd
+w = pollfds pfd_buf 0 16 30000000000
+if le w 0
+break
+end
+if ne get pfd_buf 6 0
+n = read int lfd rx_frame 0 2048
+if is_rx_88b5 n
+if handle_one_frame lfd
+put st_l2_rx 0 add get st_l2_rx 0 1
+handled = add handled 1
+end
+end
+end
+if ne get pfd_buf 14 0
+nu = read int ufd rx_frame 0 2048
+if ge nu long PAYLOAD_LEN
+if handle_udp_frame ufd
+put st_udp_rx 0 add get st_udp_rx 0 1
+handled = add handled 1
+end
+end
+end
+end
+
+c1 = fclose int lfd
+c2 = fclose int ufd
+ostr s_fab_done
+odec handled
+ostr s_l2_c
+odec get st_l2_rx 0
+ostr s_udp_c
+odec get st_udp_rx 0
+ostr s_ok
+odec get st_ok 0
+ostr s_cas_rej
+odec get st_cas_rej 0
+ostr s_rkey
+odec get st_rkey_deny 0
+ostr s_cap
+odec get st_cap_deny 0
+ostr s_graft
+odec get st_graft_ok 0
+ostr s_nl
+oflush
+ret 0
+end
+
+fn main to int
+if le argcnt 1
+ret run_selftest
+end
+if and ge argcnt 4 arg_eq 1 c_serve
+ifidx = arg_u64 2
+maxf = arg_u64 3
+ret run_serve ifidx maxf
+end
+if and ge argcnt 6 arg_eq 1 c_fabric
+ifidx = arg_u64 2
+pip = arg_hex32 3
+uport = arg_u64 4
+maxf = arg_u64 5
+ret run_fabric ifidx pip uport maxf
+end
+if and ge argcnt 6 arg_eq 1 c_soak
+ifidx = arg_u64 2
+if eq arg_mac 3 false false
+ret 21
+end
+if eq arg_mac 4 true false
+ret 22
+end
+rounds = arg_u64 5
+ret run_soak ifidx rounds
+end
+ret run_selftest
+end
