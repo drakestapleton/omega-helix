@@ -9,12 +9,15 @@ Architecture (strictly zero external dependencies, zero telemetry):
 
 from __future__ import annotations
 
+import concurrent.futures
 import datetime
 import hashlib
 import json
 import os
 import re
 import struct
+import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -106,7 +109,44 @@ def save_profile(patch: dict[str, Any], reset: bool = False) -> dict[str, Any]:
 # Local AI Agent Discovery (Strictly localhost, short timeout, zero telemetry)
 # ---------------------------------------------------------------------------
 
-def probe_local_agents() -> list[dict[str, Any]]:
+_AGENT_PROBE_TTL_S = 15.0
+_AGENT_PROBE_TIMEOUT_S = 0.15
+_AGENT_PROBE_LOCK = threading.Lock()
+_AGENT_PROBE_CACHE: dict[str, Any] = {"ts": 0.0, "agents": None}
+
+
+def _probe_single_agent(candidate: tuple[str, str, str], timeout: float) -> dict[str, Any] | None:
+    name, probe_url, base_url = candidate
+    try:
+        req = urllib.request.Request(probe_url, method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status == 200:
+                doc = json.loads(resp.read().decode("utf-8", errors="replace"))
+                models = [
+                    str(m.get("id", ""))
+                    for m in (doc.get("data") or [])
+                    if isinstance(m, dict) and m.get("id")
+                ]
+                return {
+                    "name": name,
+                    "base_url": base_url,
+                    "models": models[:8],
+                    "default_model": models[0] if models else ("q36-35b" if "1809" in base_url else ""),
+                    "reachable": True,
+                }
+    except Exception:
+        return None
+    return None
+
+
+def probe_local_agents(*, force_refresh: bool = False, timeout: float = _AGENT_PROBE_TIMEOUT_S) -> list[dict[str, Any]]:
+    now = time.monotonic()
+    if not force_refresh:
+        with _AGENT_PROBE_LOCK:
+            cached = _AGENT_PROBE_CACHE["agents"]
+            if cached is not None and (now - float(_AGENT_PROBE_CACHE["ts"])) < _AGENT_PROBE_TTL_S:
+                return [dict(a) for a in cached]
+
     candidates = [
         ("omega-router", "http://127.0.0.1:18090/v1/models", "http://127.0.0.1:18090/v1"),
         ("q36-serve", "http://127.0.0.1:18091/v1/models", "http://127.0.0.1:18091/v1"),
@@ -114,27 +154,31 @@ def probe_local_agents() -> list[dict[str, Any]]:
         ("vllm-local", "http://127.0.0.1:8000/v1/models", "http://127.0.0.1:8000/v1"),
     ]
     found: list[dict[str, Any]] = []
-    for name, probe_url, base_url in candidates:
-        try:
-            req = urllib.request.Request(probe_url, method="GET")
-            with urllib.request.urlopen(req, timeout=0.45) as resp:
-                if resp.status == 200:
-                    doc = json.loads(resp.read().decode("utf-8", errors="replace"))
-                    models = [
-                        str(m.get("id", ""))
-                        for m in (doc.get("data") or [])
-                        if isinstance(m, dict) and m.get("id")
-                    ]
-                    found.append({
-                        "name": name,
-                        "base_url": base_url,
-                        "models": models[:8],
-                        "default_model": models[0] if models else ("q36-35b" if "1809" in base_url else ""),
-                        "reachable": True,
-                    })
-        except Exception:
-            continue
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(candidates)) as pool:
+        results = list(pool.map(lambda c: _probe_single_agent(c, timeout), candidates))
+    for item in results:
+        if item is not None:
+            found.append(item)
+
+    with _AGENT_PROBE_LOCK:
+        _AGENT_PROBE_CACHE["ts"] = time.monotonic()
+        _AGENT_PROBE_CACHE["agents"] = [dict(a) for a in found]
     return found
+
+
+def suggest_prompt_for_domain(domain_mask: int, local_path: str | None = None) -> str:
+    """Pick a domain-appropriate test prompt so Try Your AI works immediately."""
+    if domain_mask & DOM_SCIENCE:
+        return "Q: What Higgs boson mass did ATLAS measure? A:"
+    if (domain_mask & DOM_LOCAL) and local_path:
+        return "Summarize the key ideas from my files:"
+    if domain_mask & DOM_CODE:
+        return "fn main to int\n"
+    if domain_mask & DOM_DOCS:
+        return "# Omega Architecture\n"
+    if domain_mask & DOM_QWEN3:
+        return "Explain how this model works:"
+    return "Omega "
 
 
 def _call_local_agent_llm(
@@ -149,9 +193,10 @@ def _call_local_agent_llm(
         return None
     url = base_url.rstrip("/") + "/chat/completions"
     sys_prompt = (
-        "You are the user's Local AI Agent inside Omega Studio. "
-        "Speak in 2-3 calm, plain-English sentences. Explain what the raw-tensor Omega Droids decided to train "
-        "and what it unlocks for the user. Never invent metrics outside the provided plan summary."
+        "You are a helpful local assistant inside Omega Studio. "
+        "Speak in 2 calm, plain-English sentences explaining what this model will learn "
+        "and what the user can do with it next. Avoid internal jargon or acronyms, and "
+        "never invent numbers outside the provided plan summary."
     )
     payload = {
         "model": model or "q36-35b",
@@ -525,6 +570,7 @@ def dispatch_omtn01_to_droids(
         },
         "spec": spec,
         "estimate": est,
+        "suggested_prompt": suggest_prompt_for_domain(dm, local_path=local_path),
         "includes_cern_science": bool(dm & DOM_SCIENCE),
         "cern_live_events": cern_events,
         "cern_higgs_z": sci_ov["headline"]["higgs_comb_z"],
@@ -654,35 +700,43 @@ def get_agent_initial_state(bin_dir: Path | None = None, runs_dir: Path | None =
     starters = [
         {
             "id": "cern-4strand",
-            "tag": f"CERN Live · {sci['headline']['total_real_events']:,} ev",
+            "tag": f"Physics · {sci['headline']['total_real_events']:,} real events",
             "accent": "c6",
-            "title": "Train 4-Strand CERN Physics Specialists",
-            "subtitle": "Real ATLAS 10 fb⁻¹ Higgs + CMS dimuons, Pure-OM-2 kernels, 4D stats/CLs, and Lean 4 + OMSC01 proofs.",
+            "eta": "~15 sec",
+            "title": "Particle Physics Expert",
+            "subtitle": "Trains 4 focused physics skills on real CERN collision data, discovery statistics, and verified proofs.",
             "prompt": "Train a 4-strand CERN particle physics specialist model on our real ATLAS Higgs & CMS collisions, pure-OM-2 kernels, discovery stats, and Lean 4 capsules.",
+            "suggested_prompt": "Q: What Higgs boson mass did ATLAS measure? A:",
         },
         {
             "id": "code-agent",
-            "tag": "DNA Merkle Strands",
+            "tag": "Coding & Docs",
             "accent": "c1",
-            "title": "Forge Pure-Omega Code + Agentic Strands",
-            "subtitle": "Frozen base trunk with braided Code and Architecture specialist strands fused by spclip.",
+            "eta": "~10 sec",
+            "title": "Code & Architecture Helper",
+            "subtitle": "Builds a fast local coding model with separate Code and Architecture skills you can mix or switch between.",
             "prompt": "Train a fast Nano DNA Merkle chain for Pure-Omega code and agentic architecture docs.",
+            "suggested_prompt": "fn main to int\n",
         },
         {
             "id": "local-folder",
-            "tag": "Your Private Files",
+            "tag": "Private & Offline",
             "accent": "c3",
-            "title": "Train on My Own Local Folder",
-            "subtitle": "Point your Local AI Agent at any local notes, codebase, or OpenWALDO export — 100% offline.",
+            "eta": "Your files",
+            "title": "Train on Your Own Folder",
+            "subtitle": "Point at any folder of notes, docs, or code on your computer — nothing ever leaves your machine.",
             "prompt": "I want to train a specialist strand on my own local folder.",
+            "suggested_prompt": "Summarize the key ideas from my files:",
         },
         {
             "id": "qwen-export",
-            "tag": "HF + GGUF v3",
+            "tag": "Standard Export",
             "accent": "c4",
-            "title": "Build Universal Qwen3 + GGUF Export",
-            "subtitle": "Train a Qwen3-architecture model and export verified Safetensors + GGUF v3.",
+            "eta": "~20 sec",
+            "title": "Exportable Qwen3 Model",
+            "subtitle": "Trains a compact Qwen3 model and exports standard Safetensors and GGUF files ready for other tools.",
             "prompt": "Train a Qwen3 model with BPE tokenizer and export HF Safetensors and GGUF v3.",
+            "suggested_prompt": "Explain how this model works:",
         },
     ]
 
@@ -710,6 +764,7 @@ def handle_agent_chat(
     message: str,
     *,
     auto_pilot: bool = False,
+    start_now: bool = False,
     agent_url: str = "",
     agent_model: str = "",
     bin_dir: Path | None = None,
@@ -729,15 +784,12 @@ def handle_agent_chat(
     ):
         is_folder_ask = "local folder" in msg_clean.lower()
         reply = (
-            "Paste the path to your local folder or OpenWALDO export (for example `/Users/you/notes`), "
-            "and tell me if you want a quick Nano run (~10s) or a larger run. I'll compile your intent into a raw "
-            "`OMTN01` tensor so the Droids verify and train it directly."
+            "Paste the path to a folder on your computer (for example `/Users/you/notes`), "
+            "and say if you want a quick test (~10s) or a deeper run. Everything stays 100% offline on your machine."
             if is_folder_ask
             else (
-                "Hi — I'm your Local AI Agent in Omega Studio. Tell me what you want your model or specialist strands "
-                "to master (CERN particle physics, Pure-Omega code, your own local files, or a Qwen3 GGUF export). "
-                "I'll translate your goal into a raw 128-byte `OMTN01` tensor so the Omega Droids pick the exact datasets, "
-                "strands, and training geometry for you."
+                "Tell me what you want your AI to learn — particle physics, coding, your own local files, "
+                "or an exportable Qwen3 model — and I'll pick the right datasets and training setup for you."
             )
         )
         return {
@@ -745,11 +797,13 @@ def handle_agent_chat(
             "mode": "interview",
             "agent_engine": "local-deterministic",
             "reply": reply,
+            "auto_launch": False,
+            "suggested_prompt": "Summarize the key ideas from my files:" if is_folder_ask else "Omega ",
             "quick_replies": [
-                "Train 4-strand CERN physics specialists",
-                "Train Pure-Omega code + agentic strands",
-                "Build a Qwen3 model with GGUF export",
-                "Use fast Nano scale (~10s CPU)",
+                "Train a particle physics expert",
+                "Train a code & docs helper",
+                "Build an exportable Qwen3 model",
+                "Run a quick 10-second test",
             ],
             "profile": profile,
             "plan": None,
@@ -797,11 +851,12 @@ def handle_agent_chat(
     spec = droid_out["spec"]
     est = droid_out["estimate"]
     strand_names = [s["name"] for s in spec.get("strands", [])]
-    strand_str = ", ".join(strand_names) if strand_names else "Universal single-trunk"
+    strand_str = ", ".join(strand_names) if strand_names else "a single unified model"
+    should_launch = bool((auto_pilot or start_now) and droid_out["ok"])
     plan_summary = (
-        f"Chain '{spec['name']}' ({spec['mode']}, {est.get('params', 0):,} params, "
-        f"{spec['base_steps']} base steps, base='{spec['base_dataset']['label']}', "
-        f"strands=[{strand_str}]). OMTN01 tensor={droid_out['omtn01_in']['sha256'][:12]}."
+        f"Model '{spec['name']}' ({est.get('params', 0):,} parameters, "
+        f"{spec['base_steps']} training steps, dataset='{spec['base_dataset']['label']}', "
+        f"skills=[{strand_str}])."
     )
 
     # Optionally phrase reply with live localhost AI Agent (:18090 / Ollama) if connected
@@ -823,19 +878,15 @@ def handle_agent_chat(
         reply = llm_reply
     elif droid_out["includes_cern_science"]:
         reply = (
-            f"I translated your goal into a 128-byte raw `OMTN01` tensor (`{droid_out['omtn01_in']['sha256'][:12]}`) "
-            f"and handed it to the Droids. Curator Droid selected your live CERN Open Data corpus "
-            f"({droid_out['cern_live_events']:,} real events, {droid_out['cern_higgs_z']:.2f}σ Higgs) across "
-            f"{len(strand_names)} trainable specialist strands ({strand_str}), and Forge Droid sized a "
-            f"{est.get('params', 0):,}-parameter verified Merkle chain. "
-            f"{'Auto-Pilot is ON — launching now!' if auto_pilot else 'Click Approve & Start Training when ready, or tell me what to adjust.'}"
+            f"Ready to train {spec['name']} on {droid_out['cern_live_events']:,} real CERN collision events "
+            f"across {len(strand_names)} focused skills ({strand_str}) — {est.get('params', 0):,} parameters total. "
+            f"{'Starting training now!' if should_launch else 'Click Start Training below, or tell me what to adjust.'}"
         )
     else:
         reply = (
-            f"I compiled your intent into a 128-byte raw `OMTN01` tensor (`{droid_out['omtn01_in']['sha256'][:12]}`) "
-            f"for the Droids. They configured `{spec['name']}` ({est.get('params', 0):,} params, {spec['base_steps']} steps) "
-            f"using `{spec['base_dataset']['label']}` and strands: {strand_str}. "
-            f"{'Auto-Pilot is ON — starting now!' if auto_pilot else 'Click Approve & Start Training below, or ask me to switch scale or datasets.'}"
+            f"Ready to train {spec['name']} ({est.get('params', 0):,} parameters, {spec['base_steps']} steps) "
+            f"using {spec['base_dataset']['label']} with {strand_str}. "
+            f"{'Starting training now!' if should_launch else 'Click Start Training below, or ask me to change the size or data.'}"
         )
 
     return {
@@ -843,12 +894,13 @@ def handle_agent_chat(
         "mode": "plan",
         "agent_engine": agent_engine,
         "reply": reply,
-        "auto_launch": bool(auto_pilot and droid_out["ok"]),
+        "auto_launch": should_launch,
+        "suggested_prompt": droid_out["suggested_prompt"],
         "quick_replies": [
-            "Make it faster (Nano ~10s)",
-            "Add CERN physics strands too",
-            "Use closed-form spforge",
-            "Export HF + GGUF v3 too",
+            "Make it faster (~10s)",
+            "Add particle physics skills",
+            "Train deeper for better quality",
+            "Include Safetensors & GGUF export",
         ],
         "profile": profile,
         "plan": droid_out,
