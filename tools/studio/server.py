@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -786,6 +787,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 res = studio_agent.handle_agent_chat(
                     str(body.get("message", "")),
                     auto_pilot=bool(body.get("auto_pilot", False)),
+                    start_now=bool(body.get("start_now", False)),
                     agent_url=str(body.get("agent_url", "")),
                     agent_model=str(body.get("agent_model", "")),
                     bin_dir=self.server.manager.bin_dir,
