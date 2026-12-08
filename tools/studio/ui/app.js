@@ -148,6 +148,9 @@
     playWeights: {},
     playOpts: { n_tokens: 48, temp_milli: 700, seed: 42, adapt_thresh_micro: 0, msg_gain_micro: 0 },
     spiral: { preset: "mini64", pillars: [], selectedStrands: new Set(), plan: null, crystallized: [] },
+    advancedLoaded: false,
+    remotesLoaded: false,
+    catalogShowAll: false,
     langMode: document.documentElement.dataset.langMode === "technical" ? "technical" : "plain",
     tutorialStep: 0,
     science: {
@@ -187,10 +190,11 @@
     if (b < 1048576) return `${(b / 1024).toFixed(1)} KB`;
     return `${(b / 1048576).toFixed(2)} MB`;
   };
-  const announce = (msg) => { $("sr-status").textContent = msg; };
+  const announce = (msg) => { const sr = $("sr-status"); if (sr) sr.textContent = msg; };
 
   function toast(msg, kind = "info") {
     const box = $("toasts");
+    if (!box) return;
     const t = el("div", `toast ${kind}`, msg);
     box.appendChild(t);
     announce(msg);
@@ -275,62 +279,6 @@
     setTimeout(() => svg.replaceChildren(), 900);
   }
 
-  /* ---------------- Animated 4-Strand DNA Header ---------------- */
-  function initHelixAnimation() {
-    const svg = $("helix-svg");
-    if (!svg) return;
-    const W = 640, H = 200;
-    const layers = [];
-    for (let i = 0; i < 4; i++) {
-      layers.push(svgEl("path", { fill: "none", stroke: STRAND_COLORS[i], "stroke-width": 2.8, "stroke-linecap": "round", opacity: 0.9, filter: "url(#f-glow)" }));
-    }
-    const rungs = [];
-    for (let x = 28; x <= W - 28; x += 28) {
-      const r = svgEl("line", { x1: x, x2: x, y1: 100, y2: 100, stroke: "rgba(148,163,184,0.28)", "stroke-width": 1.6 });
-      rungs.push({ x, el: r });
-      svg.appendChild(r);
-    }
-    layers.forEach((p) => svg.appendChild(p));
-    const dots = STRAND_COLORS.map((c) => {
-      const d = svgEl("circle", { r: 4.5, fill: c, filter: "url(#f-glow)" });
-      svg.appendChild(d);
-      return d;
-    });
-
-    function draw(phase) {
-      const pts = [[], [], [], []];
-      for (let x = 16; x <= W - 16; x += 12) {
-        for (let s = 0; s < 4; s++) {
-          const y = H / 2 + Math.sin(x * 0.022 + phase + (s * Math.PI) / 2) * 58;
-          pts[s].push(`${x === 16 ? "M" : "L"}${x} ${y.toFixed(1)}`);
-        }
-      }
-      layers.forEach((p, s) => p.setAttribute("d", pts[s].join(" ")));
-      rungs.forEach(({ x, el: line }) => {
-        const y1 = H / 2 + Math.sin(x * 0.022 + phase) * 58;
-        const y2 = H / 2 + Math.sin(x * 0.022 + phase + Math.PI) * 58;
-        line.setAttribute("y1", y1.toFixed(1));
-        line.setAttribute("y2", y2.toFixed(1));
-      });
-      const mx = W * 0.72;
-      dots.forEach((d, s) => {
-        const y = H / 2 + Math.sin(mx * 0.022 + phase + (s * Math.PI) / 2) * 58;
-        d.setAttribute("cx", mx);
-        d.setAttribute("cy", y.toFixed(1));
-      });
-    }
-
-    draw(0.4);
-    if (REDUCED_MOTION) return;
-    let phase = 0.4;
-    const tick = () => {
-      phase += 0.024;
-      draw(phase);
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  }
-
   /* ---------------- Accessible Tabs ---------------- */
   function activateTab(tabId, focusTab = false) {
     const tabs = Array.from(document.querySelectorAll('.tabs [role="tab"]'));
@@ -396,14 +344,16 @@
   async function loadSystem() {
     const sys = await api("/api/system");
     state.system = sys;
+    const sysText = $("sys-text");
+    const footBin = $("foot-bin");
     if (sys.ok) {
       const gpu = sys.has_gb10 ? "GB10 GPU" : "CPU";
       const waldo = sys.has_waldo_cli ? "waldo CLI" : "index cache";
-      $("sys-text").textContent = `${sys.os}/${sys.arch} · ${gpu} · ${waldo}`;
+      if (sysText) sysText.textContent = `${sys.os}/${sys.arch} · ${gpu} · ${waldo}`;
       const bins = Object.entries(sys.binaries || {}).filter(([, v]) => v).map(([k]) => k);
-      $("foot-bin").textContent = bins.length ? `Binaries: ${bins.join(", ")}` : "";
+      if (footBin) footBin.textContent = bins.length ? `Binaries: ${bins.join(", ")}` : "";
     } else {
-      $("sys-text").textContent = "host ready";
+      if (sysText) sysText.textContent = "host ready";
     }
   }
 
@@ -445,11 +395,12 @@
 
   function renderCatalogFacets() {
     const f = state.catalog.facets || {};
-    renderChipGroup("cat-pills", f.categories, state.filters.cat, (v) => { state.filters.cat = v; loadCatalog(); }, 16);
-    renderChipGroup("lic-chips", f.licenses, state.filters.lic, (v) => { state.filters.lic = v; loadCatalog(); }, 16);
-    renderChipGroup("prog-chips", f.prog_languages, state.filters.prog, (v) => { state.filters.prog = v; loadCatalog(); }, 16);
+    renderChipGroup("cat-pills", f.categories, state.filters.cat, (v) => { state.filters.cat = v; state.catalogShowAll = false; loadCatalog(); }, 16);
+    renderChipGroup("lic-chips", f.licenses, state.filters.lic, (v) => { state.filters.lic = v; state.catalogShowAll = false; loadCatalog(); }, 16);
+    renderChipGroup("prog-chips", f.prog_languages, state.filters.prog, (v) => { state.filters.prog = v; state.catalogShowAll = false; loadCatalog(); }, 16);
     const active = [state.filters.cat, state.filters.lic, state.filters.prog].filter(Boolean);
-    $("facet-summary").textContent = active.length ? `active: ${active.join(" · ")}` : "";
+    const fs = $("facet-summary");
+    if (fs) fs.textContent = active.length ? `active: ${active.join(" · ")}` : "";
   }
 
   function isAssignedBase(path) {
@@ -527,16 +478,28 @@
     });
   }
 
+  const CATALOG_INITIAL_LIMIT = 12;
+
   function renderCatalogCards() {
     const list = state.catalog.corpora || [];
-    $("cat-meta").textContent = `Showing ${list.length} of ${state.catalog.total || list.length} verified OpenWALDO corpora`;
     const grid = $("cat-cards");
+    if (!grid) return;
+    const hasSearch = Boolean((state.filters.q || "").trim());
+    const showAll = state.catalogShowAll || hasSearch || list.length <= CATALOG_INITIAL_LIMIT;
+    const visible = showAll ? list : list.slice(0, CATALOG_INITIAL_LIMIT);
+
+    const meta = $("cat-meta");
+    if (meta) {
+      meta.textContent = showAll
+        ? `Showing ${list.length} of ${state.catalog.total || list.length} verified OpenWALDO corpora`
+        : `Showing ${visible.length} of ${list.length} matching datasets (${state.catalog.total || list.length} total)`;
+    }
     grid.replaceChildren();
     if (!list.length) {
       grid.appendChild(el("p", "muted", "No matching corpora. Clear filters or sync the live index."));
       return;
     }
-    list.forEach((c) => {
+    visible.forEach((c) => {
       const asBase = isAssignedBase(c.path);
       const asStrand = isAssignedStrand(c.path);
       const card = el("article", `cat-card${asBase ? " is-base" : ""}${asStrand ? " is-strand" : ""}`);
@@ -576,6 +539,19 @@
       card.appendChild(actions);
       grid.appendChild(card);
     });
+    if (!showAll) {
+      const wrap = el("div", "catalog-more-wrap");
+      const moreBtn = el("button", "btn btn-ghost", `Show all ${list.length} datasets`);
+      moreBtn.id = "btn-catalog-show-all";
+      moreBtn.type = "button";
+      moreBtn.addEventListener("click", () => {
+        sfx.tap();
+        state.catalogShowAll = true;
+        renderCatalogCards();
+      });
+      wrap.appendChild(moreBtn);
+      grid.appendChild(wrap);
+    }
   }
 
   async function inspectDataset(payload) {
@@ -1052,20 +1028,28 @@
     if (!run) return;
     state.activeRun = run;
     const pill = $("run-pill");
-    pill.dataset.state = run.status || "idle";
-    $("run-pill-text").textContent = `${run.run_id}: ${run.status}${run.stage ? ` (${run.stage})` : ""}`;
-    $("btn-stop").disabled = run.status !== "running";
-    $("forge-dag-cap").textContent = `${run.status} · ${run.stage || "init"}`;
+    if (pill) pill.dataset.state = run.status || "idle";
+    const pillTxt = $("run-pill-text");
+    if (pillTxt) pillTxt.textContent = `${run.run_id}: ${run.status}${run.stage ? ` (${run.stage})` : ""}`;
+    if (run.status === "running") {
+      setStudioStatus("running", "Training…");
+    } else if (run.status === "done" && agentState.sessionRunIds.has(run.run_id)) {
+      setStudioStatus("done", "Done");
+    }
+    const stopBtn = $("btn-stop");
+    if (stopBtn) stopBtn.disabled = run.status !== "running";
+    const dagCap = $("forge-dag-cap");
+    if (dagCap) dagCap.textContent = `${run.status} · ${run.stage || "init"}`;
 
     renderStepper(run.stage || "", run.status || "idle");
     const m = run.metrics || [];
     const last = m[m.length - 1] || {};
-    $("kpi-step").textContent = last.step !== undefined ? fmtNum(last.step) : "0";
-    $("kpi-loss").textContent = typeof last.loss === "number" ? last.loss.toFixed(4) : "—";
-    $("kpi-bpb").textContent = typeof last.bpb === "number" ? last.bpb.toFixed(3) : "—";
-    $("kpi-tps").textContent = typeof last.tok_s === "number" ? fmtNum(Math.round(last.tok_s)) : "—";
+    if ($("kpi-step")) $("kpi-step").textContent = last.step !== undefined ? fmtNum(last.step) : "0";
+    if ($("kpi-loss")) $("kpi-loss").textContent = typeof last.loss === "number" ? last.loss.toFixed(4) : "—";
+    if ($("kpi-bpb")) $("kpi-bpb").textContent = typeof last.bpb === "number" ? last.bpb.toFixed(3) : "—";
+    if ($("kpi-tps")) $("kpi-tps").textContent = typeof last.tok_s === "number" ? fmtNum(Math.round(last.tok_s)) : "—";
     const packs = (run.artifacts || []).filter((a) => a.kind === "pack" || String(a.name).endsWith(".sp")).length;
-    $("kpi-packs").textContent = fmtNum(packs || (run.strands || []).filter((s) => s.pack_sha256).length);
+    if ($("kpi-packs")) $("kpi-packs").textContent = fmtNum(packs || (run.strands || []).filter((s) => s.pack_sha256).length);
 
     renderChart(m);
     renderDag("forge-dag", run.dag, run.stage, run);
@@ -1077,7 +1061,7 @@
         doneBanner.hidden = false;
         const lossTxt = typeof last.loss === "number" ? `final loss ${last.loss.toFixed(4)} nats` : "ready";
         const pkTxt = packs ? ` · ${packs} verified .sp pack${packs === 1 ? "" : "s"}` : "";
-        $("forge-done-summary").textContent = `${run.run_id} finished (${lossTxt}${pkTxt}). Click to test or export it.`;
+        if ($("forge-done-summary")) $("forge-done-summary").textContent = `${run.run_id} finished (${lossTxt}${pkTxt}). Click to test or export it.`;
       } else {
         doneBanner.hidden = true;
       }
@@ -1153,6 +1137,7 @@
     if (!res.ok) return;
     state.runs = res.runs || [];
     const fill = (sel) => {
+      if (!sel) return;
       const prev = sel.value || state.activeRunId || "";
       sel.replaceChildren();
       if (!state.runs.length) {
@@ -1170,8 +1155,20 @@
     };
     fill($("run-select"));
     fill($("play-run"));
-    const chosen = (selectForPlay ? $("play-run").value : $("run-select").value) || (state.runs[0] && state.runs[0].run_id);
-    if (chosen && (!state.activeRun || state.activeRun.run_id !== chosen)) {
+    const runningRun = state.runs.find((r) => r.status === "running");
+    if (runningRun) {
+      setStudioStatus("running", "Training…");
+      if ($("canvas-train-card")) $("canvas-train-card").hidden = false;
+      if (!agentState.canvasEs) {
+        agentState.activeRunId = runningRun.run_id;
+        agentState.sessionRunIds.add(runningRun.run_id);
+        if ($("btn-canvas-stop")) $("btn-canvas-stop").disabled = false;
+        if ($("canvas-run-meta")) $("canvas-run-meta").textContent = `Training · ${runningRun.name || runningRun.run_id}`;
+        streamCanvasRun(runningRun.run_id);
+      }
+    }
+    const chosen = (selectForPlay ? ($("play-run") && $("play-run").value) : ($("run-select") && $("run-select").value)) || (state.runs[0] && state.runs[0].run_id);
+    if ((agentState.tinkererMode || selectForPlay) && chosen && (!state.activeRun || state.activeRun.run_id !== chosen)) {
       await loadRunDetail(chosen);
     }
   }
@@ -1579,28 +1576,38 @@
 
   /* ---------------- Wiring & Boot ---------------- */
   function bindEvents() {
-    $("sound-toggle").addEventListener("click", () => {
-      state.soundOn = !state.soundOn;
-      const btn = $("sound-toggle");
-      btn.setAttribute("aria-pressed", String(state.soundOn));
-      btn.querySelector("use").setAttribute("href", state.soundOn ? "#i-sound" : "#i-mute");
-      btn.querySelector("span").textContent = state.soundOn ? "Sound: ON" : "Sound: OFF";
-      if (state.soundOn) sfx.assign();
-    });
+    const soundBtn = $("sound-toggle");
+    if (soundBtn) {
+      soundBtn.addEventListener("click", () => {
+        state.soundOn = !state.soundOn;
+        soundBtn.setAttribute("aria-pressed", String(state.soundOn));
+        const useEl = soundBtn.querySelector("use");
+        if (useEl) useEl.setAttribute("href", state.soundOn ? "#i-sound" : "#i-mute");
+        const sp = soundBtn.querySelector("span");
+        if (sp) sp.textContent = state.soundOn ? "Sound: ON" : "Sound: OFF";
+        if (state.soundOn) sfx.assign();
+      });
+    }
 
     let qTimer = null;
-    $("cat-q").addEventListener("input", () => {
-      clearTimeout(qTimer);
-      qTimer = setTimeout(() => { state.filters.q = $("cat-q").value.trim(); loadCatalog(); }, 160);
-    });
+    if ($("cat-q")) {
+      $("cat-q").addEventListener("input", () => {
+        clearTimeout(qTimer);
+        qTimer = setTimeout(() => { state.filters.q = $("cat-q").value.trim(); loadCatalog(); }, 160);
+      });
+    }
 
     document.addEventListener("keydown", (e) => {
       if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const tag = document.activeElement && document.activeElement.tagName;
         if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
           e.preventDefault();
-          activateTab("tab-discover");
-          $("cat-q").focus();
+          if (!agentState.tinkererMode && $("conv-input")) {
+            $("conv-input").focus();
+          } else if ($("cat-q")) {
+            activateTab("tab-discover");
+            $("cat-q").focus();
+          }
         }
       }
     });
@@ -1834,17 +1841,49 @@
     }
     window.addEventListener("storage", (ev) => { if (ev.key === storageKey) syncMeta(); });
 
+    // Graceful fallback ONLY when browser lacks native Popover API
+    const settingsPop = $("studio-settings-popover");
+    const settingsBtn = $("btn-studio-settings");
+    const statusChip = $("studio-status-chip");
+    if (settingsPop && !("showPopover" in HTMLElement.prototype)) {
+      const toggleSettingsFallback = (e) => {
+        e.stopPropagation();
+        const open = settingsPop.classList.toggle("is-open");
+        if (settingsBtn) settingsBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      };
+      if (settingsBtn) settingsBtn.addEventListener("click", toggleSettingsFallback);
+      if (statusChip) statusChip.addEventListener("click", toggleSettingsFallback);
+      document.addEventListener("click", (e) => {
+        if (settingsPop.classList.contains("is-open") && !settingsPop.contains(e.target) && e.target !== settingsBtn && e.target !== statusChip) {
+          settingsPop.classList.remove("is-open");
+          if (settingsBtn) settingsBtn.setAttribute("aria-expanded", "false");
+        }
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && settingsPop.classList.contains("is-open")) {
+          settingsPop.classList.remove("is-open");
+          if (settingsBtn) settingsBtn.setAttribute("aria-expanded", "false");
+        }
+      });
+    }
+
     const dlg = $("remote-ssh-dialog");
     if (!dlg) return;
 
     dlg.addEventListener("close", () => { dlg.returnValue = ""; });
 
+    const closeSettingsPopover = () => {
+      if (!settingsPop) return;
+      try { if (typeof settingsPop.hidePopover === "function") settingsPop.hidePopover(); } catch {}
+      settingsPop.classList.remove("is-open");
+    };
+
     // Feature-detected progressive enhancement fallbacks for commandfor and closedby="any"
     if (!("commandForElement" in HTMLButtonElement.prototype)) {
-      $("btn-remote-ssh")?.addEventListener("click", () => { dlg.showModal(); refreshRemotes(); });
+      $("btn-remote-ssh")?.addEventListener("click", () => { closeSettingsPopover(); dlg.showModal(); refreshRemotes(); });
       $("btn-ssh-close")?.addEventListener("click", () => { dlg.close("cancel"); });
     } else {
-      $("btn-remote-ssh")?.addEventListener("click", () => { refreshRemotes(); });
+      $("btn-remote-ssh")?.addEventListener("click", () => { closeSettingsPopover(); refreshRemotes(); });
     }
     if (!("closedBy" in HTMLDialogElement.prototype)) {
       let pressedOut = false;
@@ -1874,6 +1913,7 @@
   }
 
   async function refreshRemotes() {
+    state.remotesLoaded = true;
     const res = await api("/api/remotes");
     if (!res.ok) return;
     const hostsBox = $("ssh-hosts-list");
@@ -3458,6 +3498,16 @@
     if (topBtn) {
       topBtn.addEventListener("click", () => {
         sfx.tap();
+        const pop = $("studio-settings-popover");
+        if (pop) {
+          try { if (typeof pop.hidePopover === "function") pop.hidePopover(); } catch {}
+          pop.classList.remove("is-open");
+        }
+        if (!agentState.tinkererMode) {
+          setTinkererMode(true);
+          activateTab("tab-science", true);
+          return;
+        }
         const isOn = topBtn.getAttribute("aria-pressed") === "true";
         activateTab(isOn ? (state.science.lastTab || "tab-discover") : "tab-science", true);
       });
@@ -3567,9 +3617,32 @@
     profile: null,
     lastPlan: null,
     activeRunId: null,
+    sessionRunIds: new Set(),
     canvasEs: null,
     canvasLoss: [],
+    canvasRunStrands: [],
+    canvasStrandsLoadedFor: "",
+    suggestedPrompt: "",
+    activeStarterId: "",
   };
+
+  function setStudioStatus(stateKey, label) {
+    const chip = $("studio-status-chip");
+    const lbl = $("studio-status-label");
+    if (chip) chip.dataset.state = stateKey || "ready";
+    if (lbl) lbl.textContent = label || "Ready";
+  }
+
+  function ensureAdvancedLoaded() {
+    if (state.advancedLoaded) return;
+    state.advancedLoaded = true;
+    loadCatalog();
+    loadSpiralPresets();
+    refreshEstimate();
+    if (!state.remotesLoaded) {
+      refreshRemotes();
+    }
+  }
 
   function setTinkererMode(on, persist = true) {
     agentState.tinkererMode = !!on;
@@ -3578,7 +3651,13 @@
     const btn = $("btn-tinkerer-mode");
     if (conv) conv.hidden = !!on;
     if (tink) tink.hidden = !on;
-    if (btn) btn.setAttribute("aria-pressed", on ? "true" : "false");
+    if (btn) {
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      const lbl = btn.querySelector(".tink-label") || btn.querySelector("span");
+      const txt = on ? "← Simple Studio" : "Advanced";
+      if (lbl) lbl.textContent = txt;
+      else btn.textContent = txt;
+    }
     if (persist) {
       try { localStorage.setItem("omega_studio_tinkerer", on ? "1" : "0"); } catch {}
       api("/api/agent/profile", {
@@ -3588,7 +3667,9 @@
       }).catch(() => {});
     }
     if (on) {
-      refreshEstimate();
+      const wasLoaded = state.advancedLoaded;
+      ensureAdvancedLoaded();
+      if (wasLoaded) refreshEstimate();
       refreshRuns();
     }
   }
@@ -3669,7 +3750,83 @@
     svg.appendChild(lbl);
   }
 
-  function syncCanvasRunSelect(runs) {
+  function inferPromptDomain(hint = "", runObj = null) {
+    const strandTxt = (agentState.canvasRunStrands || []).map((s) => `${s.name || ""} ${s.id || ""}`).join(" ");
+    const blob = `${hint || ""} ${runObj ? `${runObj.name || ""} ${runObj.run_id || ""} ${runObj.arch || ""}` : ""} ${strandTxt}`.toLowerCase();
+    if (/(cern|higgs|atlas|cms|physics|collider|dimuon|science|lean)/.test(blob)) return "physics";
+    if (/(local-folder|local-|folder|notes|docs|readme|markdown|architecture)/.test(blob) && !/(code|kernel|compiler|om2)/.test(blob)) return "docs";
+    if (/(code|om2|omega|kernel|compiler|agent|dna|nano|rust|python)/.test(blob)) return "code";
+    if (/(qwen|gguf|safetensors|export|general)/.test(blob)) return "general";
+    return "general";
+  }
+
+  function buildDomainPromptChips(opts = {}) {
+    const domain = inferPromptDomain(opts.domainHint || agentState.activeStarterId, opts.runObj || null);
+    const bank = {
+      physics: [
+        "Q: What Higgs boson mass did ATLAS measure? A:",
+        "Explain how ATLAS and CMS combine discovery significance:",
+        "Summarize the dimuon resonance spectrum:",
+      ],
+      code: [
+        "fn main to int\n",
+        "// Write a pure Omega helper function\nfn ",
+        "Explain how this module architecture works:",
+      ],
+      docs: [
+        "Summarize the key ideas from my files:",
+        "# Architecture Overview\n",
+        "List the main concepts and next steps:",
+      ],
+      general: [
+        "Explain how this model works:",
+        "Write a short summary of local AI:",
+        "Give 3 practical tips for getting started:",
+      ],
+    };
+    const out = [];
+    const seen = new Set();
+    const pushUnique = (txt) => {
+      const clean = String(txt || "").trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(String(txt));
+    };
+    if (opts.suggestedPrompt) pushUnique(opts.suggestedPrompt);
+    (bank[domain] || bank.general).forEach(pushUnique);
+    return out.slice(0, 3);
+  }
+
+  function renderCanvasPromptChips(opts = {}) {
+    const box = $("canvas-prompt-chips");
+    const chips = buildDomainPromptChips(opts);
+    const inp = $("canvas-test-prompt");
+    if (inp && chips.length) {
+      inp.placeholder = chips[0].trim();
+    }
+    if (!box) return;
+    box.replaceChildren();
+    chips.forEach((promptText) => {
+      const b = el("button", "chip prompt-chip", promptText.trim());
+      b.type = "button";
+      b.title = "Use this prompt";
+      b.addEventListener("click", () => {
+        sfx.tap();
+        const field = $("canvas-test-prompt");
+        if (field) {
+          field.value = promptText;
+          field.focus();
+        }
+        const rid = ($("canvas-run-select") && $("canvas-run-select").value) || "";
+        if (rid) runCanvasSample();
+      });
+      box.appendChild(b);
+    });
+  }
+
+  function syncCanvasRunSelect(runs, { deferStrandFetch = false } = {}) {
     const sel = $("canvas-run-select");
     if (!sel) return;
     const prev = sel.value;
@@ -3680,41 +3837,89 @@
       opt.value = "";
       opt.textContent = "— train a model first —";
       sel.appendChild(opt);
+      const ssel = $("canvas-strand-select");
+      if (ssel) ssel.hidden = true;
+      agentState.canvasRunStrands = [];
+      agentState.canvasStrandsLoadedFor = "";
+      renderCanvasPromptChips({ suggestedPrompt: agentState.suggestedPrompt, domainHint: agentState.activeStarterId });
       return;
     }
     doneRuns.forEach((r) => {
       const opt = document.createElement("option");
       opt.value = r.run_id;
       const nStr = typeof r.strands_count === "number" ? r.strands_count : (typeof r.strand_count === "number" ? r.strand_count : ((r.strands || (r.spec && r.spec.strands) || []).length));
-      opt.textContent = `${r.name || r.run_id} (${nStr} strands)`;
+      const friendly = r.name || r.run_id;
+      opt.textContent = nStr > 1 ? `${friendly} (${nStr} skills)` : friendly;
       sel.appendChild(opt);
     });
     if (prev && doneRuns.some((r) => r.run_id === prev)) sel.value = prev;
-    syncCanvasStrandSelect(sel.value);
+    syncCanvasStrandSelect(sel.value, { deferFetch: deferStrandFetch });
   }
 
-  async function syncCanvasStrandSelect(runId) {
+  async function syncCanvasStrandSelect(runId, { deferFetch = false } = {}) {
     const ssel = $("canvas-strand-select");
-    if (!ssel) return;
-    const prev = ssel.value;
-    ssel.replaceChildren();
-    const oAll = document.createElement("option");
-    oAll.value = "all";
-    oAll.textContent = "All Strands (spclip)";
-    ssel.appendChild(oAll);
-    if (!runId) return;
-    try {
-      const d = await api(`/api/chains/${encodeURIComponent(runId)}`);
-      const strands = (d && d.spec && Array.isArray(d.spec.strands)) ? d.spec.strands : [];
-      agentState.canvasRunStrands = strands;
-      strands.forEach((s) => {
-        const opt = document.createElement("option");
-        opt.value = s.id;
-        opt.textContent = `Solo: ${s.name || s.id}`;
-        ssel.appendChild(opt);
-      });
-      if (prev && Array.from(ssel.options).some((o) => o.value === prev)) ssel.value = prev;
-    } catch {}
+    const runObj = (state.runs || []).find((r) => r.run_id === runId) || null;
+    if (ssel) {
+      const prev = ssel.value;
+      ssel.replaceChildren();
+      const oAll = document.createElement("option");
+      oAll.value = "all";
+      oAll.textContent = "All Skills";
+      ssel.appendChild(oAll);
+      const knownCount = runObj && typeof runObj.strands_count === "number" ? runObj.strands_count : null;
+      if (!runId || (knownCount !== null && knownCount <= 1)) {
+        agentState.canvasRunStrands = [];
+        agentState.canvasStrandsLoadedFor = runId || "";
+        ssel.hidden = true;
+        renderCanvasPromptChips({
+          runObj,
+          suggestedPrompt: agentState.activeRunId === runId ? agentState.suggestedPrompt : "",
+        });
+        return;
+      }
+      if (deferFetch) {
+        agentState.canvasRunStrands = [];
+        agentState.canvasStrandsLoadedFor = "";
+        ssel.hidden = false;
+        renderCanvasPromptChips({
+          runObj,
+          suggestedPrompt: agentState.activeRunId === runId ? agentState.suggestedPrompt : "",
+        });
+        return;
+      }
+      try {
+        agentState.canvasStrandsLoadedFor = runId;
+        const d = await api(`/api/chains/${encodeURIComponent(runId)}`);
+        const strands = (d && d.run && d.run.spec && Array.isArray(d.run.spec.strands))
+          ? d.run.spec.strands
+          : ((d && d.spec && Array.isArray(d.spec.strands)) ? d.spec.strands : []);
+        agentState.canvasRunStrands = strands;
+        strands.forEach((s) => {
+          const opt = document.createElement("option");
+          opt.value = s.id;
+          opt.textContent = s.name || s.id;
+          ssel.appendChild(opt);
+        });
+        ssel.hidden = strands.length <= 1;
+        if (prev && Array.from(ssel.options).some((o) => o.value === prev)) ssel.value = prev;
+      } catch {
+        agentState.canvasRunStrands = [];
+        agentState.canvasStrandsLoadedFor = "";
+        ssel.hidden = true;
+      }
+    }
+    renderCanvasPromptChips({
+      runObj,
+      suggestedPrompt: agentState.activeRunId === runId ? agentState.suggestedPrompt : "",
+    });
+  }
+
+  function syncConvMessagesVisibility() {
+    const box = $("conv-messages");
+    if (!box) return;
+    const empty = box.childElementCount === 0;
+    box.hidden = empty;
+    box.classList.toggle("is-empty", empty);
   }
 
   function appendConvMessage(role, text, opts = {}) {
@@ -3723,7 +3928,7 @@
     const msg = el("div", `conv-msg ${role}`);
     const who = el("div", "conv-msg-who");
     who.append(
-      el("span", "", role === "user" ? "You" : (opts.who || "Local AI Agent")),
+      el("span", "", role === "user" ? "You" : (opts.who || "Studio Assistant")),
       el("span", "mono", opts.meta || "")
     );
     msg.appendChild(who);
@@ -3734,7 +3939,7 @@
       const spec = p.spec;
       const est = p.estimate || {};
       const card = el("div", "conv-plan-card");
-      card.appendChild(el("b", "", `Droid Plan: ${spec.name}`));
+      card.appendChild(el("b", "", `Training Plan: ${spec.name}`));
       const grid = el("div", "conv-plan-grid");
       const addEst = (k, v) => {
         const d = el("div", "est");
@@ -3742,18 +3947,18 @@
         grid.appendChild(d);
       };
       addEst("Parameters", fmtNum(est.params));
-      addEst("Base Dataset", spec.base_dataset ? (spec.base_dataset.label || spec.base_dataset.value) : "starter");
-      addEst("Strands", (spec.strands || []).length ? spec.strands.map((s) => s.name).join(" + ") : "Universal");
+      addEst("Dataset", spec.base_dataset ? (spec.base_dataset.label || spec.base_dataset.value) : "starter");
+      addEst("Skills", (spec.strands || []).length ? spec.strands.map((s) => s.name).join(" + ") : "Unified");
       card.appendChild(grid);
 
       const acts = el("div", "conv-plan-actions");
-      const bGo = el("button", "btn btn-sm btn-forge", "Approve & Start Training →");
+      const bGo = el("button", "btn btn-sm btn-forge", "Start Training →");
       bGo.type = "button";
       bGo.addEventListener("click", () => {
         sfx.milestone();
         executeDroidPlan(p);
       });
-      const bTink = el("button", "btn btn-sm btn-ghost", "Open in Tinkerer Backend");
+      const bTink = el("button", "btn btn-sm btn-ghost", "Customize in Advanced");
       bTink.type = "button";
       bTink.addEventListener("click", () => {
         sfx.tap();
@@ -3770,7 +3975,12 @@
     }
 
     box.appendChild(msg);
-    box.scrollTop = box.scrollHeight;
+    syncConvMessagesVisibility();
+    try {
+      box.scrollTo({ top: box.scrollHeight, behavior: REDUCED_MOTION ? "auto" : "smooth" });
+    } catch {
+      box.scrollTop = box.scrollHeight;
+    }
     return msg;
   }
 
@@ -3803,13 +4013,6 @@
     updateProfileBadge(data.profile);
     if (data.profile && data.profile.auto_pilot) setAutoPilot(true, false);
 
-    // Respect saved Tinkerer preference (backwards-compatible for existing tinkerers)
-    let savedTink = null;
-    try { savedTink = localStorage.getItem("omega_studio_tinkerer"); } catch {}
-    if (savedTink === "1" || (savedTink === null && data.profile && data.profile.tinkerer_mode)) {
-      setTinkererMode(true, false);
-    }
-
     const ap = $("agent-status-pill");
     if (ap) {
       if (data.active_agent) {
@@ -3820,23 +4023,53 @@
       }
     }
 
-    // Starters
+    // Starters (1-click launch for ready starters; clean folder prompt focus for local folder)
     const sbox = $("conv-starters");
     if (sbox) {
       sbox.replaceChildren();
       (data.starters || []).forEach((s) => {
         const b = el("button", "conv-starter-card");
         b.type = "button";
-        b.append(el("span", `qt-tag ${s.accent || "c1"}`, s.tag), el("b", "", s.title), el("small", "", s.subtitle));
+        const topRow = el("span", "starter-meta");
+        topRow.appendChild(el("span", `qt-tag ${s.accent || "c1"}`, s.tag));
+        if (s.eta) topRow.appendChild(el("span", "starter-eta", s.eta));
+        b.append(topRow, el("b", "", s.title), el("small", "", s.subtitle));
         b.addEventListener("click", () => {
           sfx.tap();
-          sendAgentMessage(s.prompt);
+          agentState.activeStarterId = s.id || "";
+          if (s.suggested_prompt) agentState.suggestedPrompt = s.suggested_prompt;
+          const isFolder = s.id === "local-folder" || /local folder/i.test(s.prompt || "");
+          renderCanvasPromptChips({
+            suggestedPrompt: s.suggested_prompt || "",
+            domainHint: isFolder ? "docs" : (s.id || s.title || ""),
+          });
+          if (isFolder) {
+            const inp = $("conv-input");
+            if (inp) {
+              inp.value = "Train on my local folder: ";
+              inp.placeholder = "Paste a folder path, e.g. /Users/you/notes";
+              inp.focus();
+              try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch {}
+            }
+            appendConvMessage(
+              "agent",
+              "Paste the path to a folder of notes, docs, or code below (for example /Users/you/notes) and press Send. Everything stays 100% private on your computer.",
+              { meta: "local folder" }
+            );
+            return;
+          }
+          sendAgentMessage(s.prompt, {
+            autoPilot: true,
+            startNow: true,
+            suggestedPrompt: s.suggested_prompt || "",
+            domainHint: s.id || s.title || "",
+          });
         });
         sbox.appendChild(b);
       });
     }
 
-    // CERN Trainable Strands card on Live Droid Canvas
+    // CERN Trainable Strands card (tucked inside Technical details)
     const sci = data.science_summary || {};
     if ($("canvas-cern-badge")) {
       $("canvas-cern-badge").textContent = `${fmtNum(sci.total_real_events || 0)} ev · ${Number(sci.higgs_comb_z || 0).toFixed(2)}σ`;
@@ -3850,7 +4083,11 @@
         b.append(el("b", "", p.name), el("span", "muted small", `Train ${p.id} →`));
         b.addEventListener("click", () => {
           sfx.tap();
-          sendAgentMessage(`Train a CERN physics specialist strand on ${p.id} (${p.name})`);
+          sendAgentMessage(`Train a CERN physics specialist strand on ${p.id} (${p.name})`, {
+            autoPilot: true,
+            startNow: true,
+            domainHint: "physics",
+          });
         });
         cbox.appendChild(b);
       });
@@ -3858,23 +4095,10 @@
 
     renderOmtnTensor(null);
     renderCanvasLoss([]);
-    const msgBox = $("conv-messages");
-    if (msgBox && msgBox.childElementCount === 0) {
-      appendConvMessage(
-        "agent",
-        "Hi! I'm your Local AI Agent. Tell me what you want to build or discover (or click a goal card above). I'll learn your preferences locally and send a raw 128-byte OMTN01 tensor to the Omega Droids so they choose datasets, train strands, and verify every byte for you.",
-        { meta: data.active_agent ? data.active_agent.name : "offline" }
-      );
-      renderQuickReplies([
-        "Train 4-strand CERN physics specialists",
-        "Forge Pure-Omega code + agentic strands",
-        "Train on my own local folder",
-        "Build Qwen3 + GGUF export",
-      ]);
-    }
+    syncConvMessagesVisibility();
   }
 
-  async function sendAgentMessage(text) {
+  async function sendAgentMessage(text, opts = {}) {
     const clean = String(text || "").trim();
     if (!clean) return;
     const starters = $("conv-starters");
@@ -3882,20 +4106,24 @@
     const dock = $("conv-chat-dock");
     if (dock && dock.hidden) {
       dock.hidden = false;
-      if ($("btn-conv-fab")) $("btn-conv-fab").setAttribute("aria-expanded", "true");
+      const fab = $("btn-conv-fab") || $("btn-agent-fab");
+      if (fab) fab.setAttribute("aria-expanded", "true");
     }
     appendConvMessage("user", clean);
     const inp = $("conv-input");
     if (inp) inp.value = "";
-    const btn = $("btn-conv-send");
+    const btn = $("btn-conv-send") || $("conv-send");
     if (btn) btn.disabled = true;
+    const useAutoPilot = opts.autoPilot !== undefined ? Boolean(opts.autoPilot) : Boolean(agentState.autoPilot);
+    const useStartNow = Boolean(opts.startNow);
     try {
       const res = await api("/api/agent/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: clean,
-          auto_pilot: agentState.autoPilot,
+          auto_pilot: useAutoPilot,
+          start_now: useStartNow,
         }),
       });
       if (!res.ok) {
@@ -3904,11 +4132,19 @@
         return;
       }
       if (res.profile) updateProfileBadge(res.profile);
+      const nextSuggested = res.suggested_prompt || (res.plan && res.plan.suggested_prompt) || opts.suggestedPrompt || "";
+      if (nextSuggested) {
+        agentState.suggestedPrompt = nextSuggested;
+        renderCanvasPromptChips({
+          suggestedPrompt: nextSuggested,
+          domainHint: opts.domainHint || (res.plan && res.plan.spec && res.plan.spec.name) || clean,
+        });
+      }
       if (res.plan) {
         agentState.lastPlan = res.plan;
         renderOmtnTensor(res.plan);
       }
-      appendConvMessage("agent", res.reply, { meta: res.agent_engine || "local", plan: res.plan });
+      appendConvMessage("agent", res.reply, { meta: res.agent_engine || "local", plan: res.auto_launch ? null : res.plan });
       renderQuickReplies(res.quick_replies || []);
       if (res.auto_launch && res.plan) {
         executeDroidPlan(res.plan);
@@ -3920,7 +4156,10 @@
 
   async function executeDroidPlan(plan) {
     if (!plan || !plan.spec) return;
-    appendConvMessage("agent", `Dispatched raw 128-byte OMTN01 tensor (${plan.omtn01_in.sha256.slice(0, 12)}) to Curator & Forge Droids — starting verified training now…`, { meta: "OMTN01 -> Droids" });
+    const trainCard = $("canvas-train-card");
+    if (trainCard) trainCard.hidden = false;
+    setStudioStatus("running", "Training…");
+    if ($("canvas-run-meta")) $("canvas-run-meta").textContent = `Starting ${plan.spec.name || "model"}…`;
     const res = await api("/api/agent/execute", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3930,15 +4169,19 @@
       }),
     });
     if (!res.ok) {
-      appendConvMessage("agent", `Droids could not start run: ${res.error || "unknown error"}`, { meta: "error" });
+      setStudioStatus("error", "Error");
+      if ($("canvas-run-meta")) $("canvas-run-meta").textContent = "Could not start";
+      appendConvMessage("agent", `Could not start training: ${res.error || "unknown error"}`, { meta: "error" });
       sfx.err();
       return;
     }
     agentState.activeRunId = res.run_id;
+    agentState.sessionRunIds.add(res.run_id);
+    if (plan.suggested_prompt) agentState.suggestedPrompt = plan.suggested_prompt;
     agentState.canvasLoss = [];
     renderCanvasLoss([]);
     if ($("btn-canvas-stop")) $("btn-canvas-stop").disabled = false;
-    if ($("canvas-run-meta")) $("canvas-run-meta").textContent = `running · ${res.run_id}`;
+    if ($("canvas-run-meta")) $("canvas-run-meta").textContent = `Training · ${plan.spec.name || "running"}`;
     streamCanvasRun(res.run_id);
   }
 
@@ -3947,6 +4190,9 @@
       try { agentState.canvasEs.close(); } catch {}
       agentState.canvasEs = null;
     }
+    const trainCard = $("canvas-train-card");
+    if (trainCard) trainCard.hidden = false;
+    setStudioStatus("running", "Training…");
     const es = new EventSource(`/api/chains/${encodeURIComponent(runId)}/events`);
     agentState.canvasEs = es;
     es.onmessage = (ev) => {
@@ -3955,27 +4201,31 @@
         if (d.kind === "metric" && typeof d.loss === "number") {
           agentState.canvasLoss.push({ step: d.step, loss: d.loss });
           renderCanvasLoss(agentState.canvasLoss);
-          if ($("canvas-run-meta")) $("canvas-run-meta").textContent = `step ${d.step} · loss ${d.loss.toFixed(4)}`;
+          if ($("canvas-run-meta")) $("canvas-run-meta").textContent = `Step ${d.step} · loss ${d.loss.toFixed(4)}`;
         } else if (d.kind === "stage") {
           const stTxt = d.status || d.state || "active";
-          if ($("canvas-run-meta")) $("canvas-run-meta").textContent = `${d.stage || "forging"} · ${stTxt}`;
+          if ($("canvas-run-meta")) $("canvas-run-meta").textContent = `${d.stage || "training"} · ${stTxt}`;
         } else if (d.kind === "done") {
           es.close();
           agentState.canvasEs = null;
           if ($("btn-canvas-stop")) $("btn-canvas-stop").disabled = true;
           const ok = d.status === "done";
-          if ($("canvas-run-meta")) $("canvas-run-meta").textContent = ok ? `DONE · verified` : `status: ${d.status}`;
+          if ($("canvas-run-meta")) $("canvas-run-meta").textContent = ok ? "Done · verified" : `Status: ${d.status}`;
+          setStudioStatus(ok ? "done" : "ready", ok ? "Done" : "Ready");
           refreshRuns().then(() => {
             syncCanvasRunSelect(state.runs);
-            if (ok && $("canvas-run-select")) $("canvas-run-select").value = runId;
+            if (ok && $("canvas-run-select")) {
+              $("canvas-run-select").value = runId;
+              syncCanvasStrandSelect(runId);
+            }
           });
           if (ok) {
             sfx.celebrate();
             celebrateBurst();
-            appendConvMessage("agent", `Droids finished forging and SHA-256 verifying run "${runId}"! Type a prompt in the "Test Your Trained Model" box on the right to sample your strands right now.`, { meta: "OMTN01 DONE" });
+            appendConvMessage("agent", `Training finished and verified! Try your model in "Try your AI" on the right.`, { meta: "done" });
           } else {
             sfx.err();
-            appendConvMessage("agent", `Run "${runId}" ended with status: ${d.status}${d.error ? ` (${d.error})` : ""}`, { meta: d.status });
+            appendConvMessage("agent", `Training ended (${d.status}${d.error ? `: ${d.error}` : ""}).`, { meta: d.status });
           }
         }
       } catch {}
@@ -3984,20 +4234,22 @@
       es.close();
       agentState.canvasEs = null;
       if ($("btn-canvas-stop")) $("btn-canvas-stop").disabled = true;
+      setStudioStatus("ready", "Ready");
     };
   }
 
   async function runCanvasSample() {
     const rid = ($("canvas-run-select") && $("canvas-run-select").value) || "";
-    const focusStrand = ($("canvas-strand-select") && $("canvas-strand-select").value) || "all";
-    const prompt = ($("canvas-test-prompt") && $("canvas-test-prompt").value) || "fn main";
+    const focusStrand = ($("canvas-strand-select") && !$("canvas-strand-select").hidden && $("canvas-strand-select").value) || "all";
+    const inp = $("canvas-test-prompt");
+    const prompt = (inp && inp.value.trim()) || agentState.suggestedPrompt || (inp && inp.placeholder) || "Omega ";
     const out = $("canvas-test-out");
     if (!rid) {
       toast("Train a model first, then test it here.", "err");
       sfx.err();
       return;
     }
-    if (out) out.textContent = "Sampling trained strands…";
+    if (out) out.textContent = "Generating response…";
     const payload = { prompt, n_tokens: 110, temp_milli: 80, seed: 42, spclip_mode: 1 };
     if (focusStrand && focusStrand !== "all" && Array.isArray(agentState.canvasRunStrands) && agentState.canvasRunStrands.length) {
       const wmap = {};
@@ -4019,20 +4271,10 @@
   }
 
   function bindAgentEvents() {
-    const fabBtn = $("btn-conv-fab");
-    const dock = $("conv-chat-dock");
-    const closeBtn = $("btn-conv-close");
-    const setChatDockOpen = (open) => {
-      if (!dock) return;
-      dock.hidden = !open;
-      if (fabBtn) fabBtn.setAttribute("aria-expanded", open ? "true" : "false");
-      if (open && $("conv-input")) $("conv-input").focus();
-    };
-    if (fabBtn) fabBtn.addEventListener("click", () => { sfx.tap(); setChatDockOpen(dock ? dock.hidden : true); });
-    if (closeBtn) closeBtn.addEventListener("click", () => { sfx.tap(); setChatDockOpen(false); });
-
     const tinkBtn = $("btn-tinkerer-mode");
     if (tinkBtn) tinkBtn.addEventListener("click", () => { sfx.tap(); setTinkererMode(!agentState.tinkererMode); });
+    const backSimpleBtn = $("btn-back-simple");
+    if (backSimpleBtn) backSimpleBtn.addEventListener("click", () => { sfx.tap(); setTinkererMode(false); });
     const backBtn = $("btn-back-to-agent");
     if (backBtn) backBtn.addEventListener("click", () => { sfx.tap(); setTinkererMode(false); });
     const openTink = $("btn-canvas-open-tinkerer");
@@ -4054,6 +4296,9 @@
         sfx.tap();
         const box = $("conv-messages");
         if (box) box.replaceChildren();
+        syncConvMessagesVisibility();
+        const qr = $("conv-quick-replies");
+        if (qr) qr.replaceChildren();
         const starters = $("conv-starters");
         if (starters) starters.classList.remove("is-compact");
         loadAgentState();
@@ -4079,13 +4324,35 @@
       stopBtn.addEventListener("click", async () => {
         if (!agentState.activeRunId) return;
         await api(`/api/chains/${encodeURIComponent(agentState.activeRunId)}/stop`, { method: "POST", body: JSON.stringify({}) });
-        toast("Stopped active Droid run.", "info");
+        setStudioStatus("ready", "Ready");
+        toast("Stopped active training run.", "info");
       });
     }
     const testBtn = $("btn-canvas-test");
     if (testBtn) testBtn.addEventListener("click", () => { sfx.tap(); runCanvasSample(); });
+    const testInp = $("canvas-test-prompt");
+    if (testInp) {
+      testInp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey && (testInp.tagName === "INPUT" || e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          sfx.tap();
+          runCanvasSample();
+        }
+      });
+    }
     const runSel = $("canvas-run-select");
     if (runSel) runSel.addEventListener("change", () => { syncCanvasStrandSelect(runSel.value); });
+    const strandSel = $("canvas-strand-select");
+    if (strandSel) {
+      const ensureStrandsLoaded = () => {
+        const rid = ($("canvas-run-select") && $("canvas-run-select").value) || "";
+        if (rid && agentState.canvasStrandsLoadedFor !== rid) {
+          syncCanvasStrandSelect(rid, { deferFetch: false });
+        }
+      };
+      strandSel.addEventListener("pointerdown", ensureStrandsLoaded);
+      strandSel.addEventListener("focus", ensureStrandsLoaded);
+    }
 
     const omClean = $("btn-canvas-omsc-clean");
     if (omClean) {
@@ -4136,7 +4403,6 @@
     initSwitchFallbacks();
     syncLanguageToggles();
     renderTutorialStep();
-    initHelixAnimation();
     bindTabs();
     renderPresets();
     buildSliderGroup("geo-sliders", GEO_SLIDERS);
@@ -4153,8 +4419,19 @@
     bindEvents();
     bindScienceEvents();
     bindAgentEvents();
-    await Promise.all([loadSystem(), loadCatalog(), loadSpiralPresets(), refreshEstimate(), refreshRuns(), refreshRemotes(), loadAgentState()]);
-    syncCanvasRunSelect(state.runs);
+
+    // Always boot into Simple Studio unless URL explicitly requests ?mode=advanced
+    const urlMode = new URLSearchParams(window.location.search).get("mode");
+    const wantAdvanced = urlMode === "advanced";
+    const trainCard = $("canvas-train-card");
+    if (trainCard) trainCard.hidden = true;
+    setStudioStatus("ready", "Ready");
+    syncConvMessagesVisibility();
+    setTinkererMode(wantAdvanced, false);
+
+    // Fast 3-call boot; Advanced endpoints & strand details lazy-load on first interaction
+    await Promise.all([loadSystem(), refreshRuns(), loadAgentState()]);
+    syncCanvasRunSelect(state.runs, { deferStrandFetch: true });
   }
 
   document.addEventListener("DOMContentLoaded", boot);

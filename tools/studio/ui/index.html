@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#000000">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>Omega Studio — Forge Verified DNA Merkle Model Chains Locally</title>
+<title>Omega Studio — Build &amp; Try Local AI</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23000000'/%3E%3Cpath d='M8 4c16 6 0 18 16 24M24 4C8 10 24 22 8 28' stroke='%2322d3ee' stroke-width='2.4' fill='none'/%3E%3Cpath d='M11 9h10M11 23h10M13 16h6' stroke='%23fbbf24' stroke-width='2'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 <script src="app.js" defer></script>
@@ -75,138 +75,143 @@
 </svg>
 
 <header class="topbar">
-  <div class="brand">
-    <svg class="helix-mini" viewBox="0 0 40 40" aria-hidden="true"><path d="M10 4c20 8 0 24 20 32M30 4C10 12 30 28 10 36" stroke="url(#g-strand)" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M13 9.5h14M13 30.5h14M16 20h8" stroke="#fbbf24" stroke-width="2.2" stroke-linecap="round" opacity=".85"/></svg>
-    <span class="brand-name">Omega <b>Studio</b></span>
+  <div class="topbar-left">
+    <div class="brand">
+      <svg class="helix-mini" viewBox="0 0 40 40" aria-hidden="true"><path d="M10 4c20 8 0 24 20 32M30 4C10 12 30 28 10 36" stroke="url(#g-strand)" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M13 9.5h14M13 30.5h14M16 20h8" stroke="#fbbf24" stroke-width="2.2" stroke-linecap="round" opacity=".85"/></svg>
+      <span class="brand-name">Omega <b>Studio</b></span>
+    </div>
+    <button id="studio-status-chip" class="status-chip" type="button" popovertarget="studio-settings-popover" data-state="idle" title="System &amp; training status"><span class="status-dot" aria-hidden="true"></span><span id="studio-status-label">Ready</span></button>
   </div>
   <div class="topbar-pills">
-    <button type="button" class="pill pill-btn pill-tinkerer" id="btn-tinkerer-mode" aria-pressed="false" title="Toggle full manual Tinkerer Backend controls"><svg class="ic"><use href="#i-wrench"/></svg><span><span class="lang-plain">Tinkerer Backend</span><span class="lang-tech">Backend Workbench</span></span></button>
-    <button type="button" class="pill pill-btn" id="btn-autopilot" aria-pressed="false" title="Let Droids start training immediately without confirmation"><span class="dot" aria-hidden="true"></span><span><span class="lang-plain">Auto-Pilot: OFF</span><span class="lang-tech">Auto-Pilot: OFF</span></span></button>
-    <button type="button" class="pill pill-btn pill-tutorial" id="btn-studio-tutorial" aria-haspopup="dialog" title="Open interactive step-by-step tutorial (press ?)"><svg class="ic"><use href="#i-help"/></svg><span><span class="lang-plain">Tutorial</span><span class="lang-tech">Guide (?)</span></span></button>
-    <label class="pill pill-btn jargon-toggle" for="jargon-toggle" title="Switch between everyday plain English (default) and technical jargon">
-      <input type="checkbox" id="jargon-toggle" switch aria-label="Show technical jargon">
-      <span class="jargon-toggle-text" id="jargon-toggle-label"><span class="lang-plain">Plain English</span><span class="lang-tech">Tech Jargon</span></span>
-    </label>
-    <span class="pill" id="sys-pill" title="Host system"><svg class="ic"><use href="#i-chip"/></svg><span id="sys-text">probing host…</span></span>
-    <span class="pill pill-run" id="run-pill" data-state="idle"><span class="dot" aria-hidden="true"></span><span id="run-pill-text">No active forge</span></span>
-    <button type="button" class="pill pill-btn" id="btn-remote-ssh" command="show-modal" commandfor="remote-ssh-dialog"><span class="dot" aria-hidden="true"></span><span id="remote-ssh-label"><span class="lang-plain">Remote Computer</span><span class="lang-tech">Remote / SSH</span></span></button>
-    <button type="button" class="pill pill-btn theme-toggle" id="theme-toggle" aria-label="Switch color theme">
-      <span class="theme-opt theme-opt-light" aria-hidden="true">☀ Light</span>
-      <span class="theme-opt theme-opt-dark" aria-hidden="true">✦ Starry</span>
-      <span class="vh" id="theme-toggle-text">Toggle light or dark theme</span>
-    </button>
-    <button type="button" class="pill pill-btn" id="sound-toggle" aria-pressed="false"><svg class="ic"><use href="#i-mute"/></svg><span>Sound: OFF</span></button>
+    <button type="button" class="pill pill-btn pill-tinkerer" id="btn-tinkerer-mode" aria-pressed="false" title="Switch to Advanced Workbench controls"><svg class="ic"><use href="#i-wrench"/></svg><span><span class="lang-plain">Advanced</span><span class="lang-tech">Advanced Workbench</span></span></button>
+    <button type="button" class="pill pill-btn pill-tutorial" id="btn-studio-tutorial" aria-haspopup="dialog" title="Open interactive step-by-step tutorial (press ?)"><svg class="ic"><use href="#i-help"/></svg><span><span class="lang-plain">? Help</span><span class="lang-tech">? Guide</span></span></button>
+    <button type="button" class="pill pill-btn" id="btn-studio-settings" popovertarget="studio-settings-popover" aria-haspopup="true" title="Studio settings &amp; host status">⚙ Settings</button>
   </div>
 </header>
 
+<div id="studio-settings-popover" popover class="settings-popover" aria-label="Studio settings">
+  <div class="settings-popover-head">
+    <span>Settings &amp; Host</span>
+  </div>
+  <button type="button" class="pill pill-btn" id="btn-autopilot" aria-pressed="false" title="Let Studio start training immediately without confirmation"><span class="dot" aria-hidden="true"></span><span><span class="lang-plain">Auto-Pilot: OFF</span><span class="lang-tech">Auto-Pilot: OFF</span></span></button>
+  <label class="pill pill-btn jargon-toggle" for="jargon-toggle" title="Switch between everyday plain English (default) and technical jargon">
+    <input type="checkbox" id="jargon-toggle" switch aria-label="Show technical jargon">
+    <span class="jargon-toggle-text" id="jargon-toggle-label"><span class="lang-plain">Plain English</span><span class="lang-tech">Tech Jargon</span></span>
+  </label>
+  <button type="button" class="pill pill-btn theme-toggle" id="theme-toggle" aria-label="Switch color theme">
+    <span class="theme-opt theme-opt-light" aria-hidden="true">☀ Light</span>
+    <span class="theme-opt theme-opt-dark" aria-hidden="true">✦ Starry</span>
+    <span class="vh" id="theme-toggle-text">Toggle light or dark theme</span>
+  </button>
+  <button type="button" class="pill pill-btn" id="sound-toggle" aria-pressed="false"><svg class="ic"><use href="#i-mute"/></svg><span>Sound: OFF</span></button>
+  <hr class="settings-divider">
+  <button type="button" class="pill pill-btn" id="btn-remote-ssh" command="show-modal" commandfor="remote-ssh-dialog"><span class="dot" aria-hidden="true"></span><span id="remote-ssh-label"><span class="lang-plain">Remote Computer</span><span class="lang-tech">Remote / SSH</span></span></button>
+  <button type="button" class="pill pill-btn" id="btn-science-mode" aria-pressed="false"><svg class="ic"><use href="#i-atom"/></svg><span><span class="lang-plain">Science Lab (CERN)</span><span class="lang-tech">Science Mode</span></span></button>
+  <hr class="settings-divider">
+  <span class="pill" id="sys-pill" title="Host system"><svg class="ic"><use href="#i-chip"/></svg><span id="sys-text">probing host…</span></span>
+  <span class="pill pill-run" id="run-pill" data-state="idle"><span class="dot" aria-hidden="true"></span><span id="run-pill-text">No active run</span></span>
+</div>
+
 <main id="main" tabindex="-1">
-  <!-- ============ PRIMARY VIEW: 50/50 SINGLE-VIEWPORT SPLIT (LEFT METRICS / RIGHT MODEL CHAT) + FLOATING LOCAL AI AGENT ============ -->
-  <section class="conv-studio" id="conv-studio" aria-label="Omega Studio Main Stage">
-    <div class="conv-canvas" aria-label="50/50 Split: Left Metrics & Right Trained Model Chat">
-      <div class="canvas-metrics-col">
-        <div class="glass canvas-card canvas-card-compact">
-          <div class="block-h">
-            <h2><span class="lang-plain">Live Droid Training</span><span class="lang-tech">Live Droid Forge &amp; Loss</span></h2>
-            <div style="display:flex;align-items:center;gap:6px">
-              <span class="muted small mono" id="canvas-run-meta">idle</span>
-              <button type="button" class="btn btn-sm btn-danger" id="btn-canvas-stop" disabled><svg class="ic"><use href="#i-stop"/></svg>Stop</button>
-              <button type="button" class="btn btn-sm btn-ghost" id="btn-canvas-open-tinkerer"><svg class="ic"><use href="#i-wrench"/></svg>Tinkerer</button>
+  <!-- ============ PRIMARY VIEW: CLEAN 2-COLUMN STUDIO (LEFT BUILD / RIGHT TRY) ============ -->
+  <section class="conv-studio" id="conv-studio" aria-label="Omega Studio Workspace">
+    <div class="conv-canvas">
+      <div class="studio-col-build">
+        <div class="glass canvas-card studio-build-card">
+          <div class="studio-col-head">
+            <h1 class="conv-title">What do you want to build?</h1>
+            <p class="muted small">Pick a starter or type a goal — runs 100% locally on your computer.</p>
+          </div>
+
+          <div class="conv-starters starter-grid" id="conv-starters" role="group" aria-label="One-click starter models"></div>
+
+          <div class="canvas-card canvas-card-compact studio-train-card" id="canvas-train-card" hidden>
+            <div class="block-h">
+              <h2><span class="lang-plain">Training Progress</span><span class="lang-tech">Live Training &amp; Loss</span></h2>
+              <div class="btn-row">
+                <span class="muted small mono" id="canvas-run-meta">idle</span>
+                <button type="button" class="btn btn-sm btn-danger" id="btn-canvas-stop" disabled><svg class="ic"><use href="#i-stop"/></svg>Stop</button>
+              </div>
+            </div>
+            <svg id="canvas-loss-svg" viewBox="0 0 420 128" role="img" aria-labelledby="canvas-loss-title"><title id="canvas-loss-title">Live training loss curve</title></svg>
+          </div>
+
+          <div class="studio-chat-inline">
+            <div class="conv-messages" id="conv-messages" role="log" aria-live="polite" aria-label="Conversation with Studio assistant" tabindex="0"></div>
+            <div class="conv-quick-row" id="conv-quick-replies" role="group" aria-label="Suggested replies"></div>
+            <form class="conv-composer" id="conv-form">
+              <label for="conv-input" class="vh">Describe what you want to build</label>
+              <input id="conv-input" type="text" placeholder="Or type a goal, e.g. train on my notes folder…" autocomplete="off" spellcheck="false">
+              <button type="submit" class="btn btn-primary" id="btn-conv-send"><svg class="ic"><use href="#i-send"/></svg>Send</button>
+            </form>
+          </div>
+        </div>
+
+        <details id="studio-tech-details" class="tech-details">
+          <summary>Technical details &amp; verification receipts</summary>
+          <div class="tech-details-body">
+            <div class="tech-row">
+              <span class="badge" id="agent-status-pill">Local Agent: probing…</span>
+              <span class="badge" id="agent-profile-pill">Memory: new</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-conv-new">New Chat</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-conv-forget" title="Clear locally remembered preferences">Forget Memory</button>
+            </div>
+
+            <div class="tech-subblock">
+              <div class="block-h">
+                <h3><span class="lang-plain">Intent Tensor Bus</span><span class="lang-tech">Raw <code>OMTN01</code> Tensor Bus</span></h3>
+                <span class="badge" id="omtn-status-badge">idle · 128 B</span>
+              </div>
+              <div class="omtn-bars" id="omtn-bars" aria-label="16-dimensional OMTN01 float32 intent tensor"></div>
+              <div class="omtn-hex mono small" id="omtn-hex">Waiting for first intent tensor…</div>
+            </div>
+
+            <div class="tech-subblock">
+              <div class="block-h">
+                <h3><span class="lang-plain">Verification Receipts &amp; Science Strands</span><span class="lang-tech">OMSC01 Receipts &amp; CERN Strands</span></h3>
+                <span class="badge sci-b-mode" id="canvas-cern-badge">CERN Live</span>
+              </div>
+              <div class="canvas-strand-pills" id="canvas-cern-strands" role="group" aria-label="Trainable CERN specialist strand datasets"></div>
+              <div class="canvas-cern-actions">
+                <button type="button" class="btn btn-sm btn-ghost" id="btn-canvas-omsc-clean">✓ Verify Receipt</button>
+                <button type="button" class="btn btn-sm btn-ghost" id="btn-canvas-omsc-tamper">Tamper Test (1 Bit)</button>
+                <button type="button" class="btn btn-sm btn-ghost" id="btn-canvas-sync-spark"><svg class="ic"><use href="#i-sync"/></svg>Sync Spark</button>
+              </div>
+              <div class="mono small muted" id="canvas-omsc-out"></div>
+              <span class="vh" id="canvas-cern-meta">SHA-256 verified OpenWALDO strand datasets built from live CERN Open Data.</span>
             </div>
           </div>
-          <svg id="canvas-loss-svg" viewBox="0 0 420 128" role="img" aria-labelledby="canvas-loss-title"><title id="canvas-loss-title">Live Droid training loss curve</title></svg>
-        </div>
-
-        <div class="glass canvas-card canvas-card-compact">
-          <div class="block-h">
-            <h2><span class="lang-plain">Raw Tensor Bus to Droids</span><span class="lang-tech">Raw <code>OMTN01</code> Tensor Bus</span></h2>
-            <span class="badge" id="omtn-status-badge">idle · 128 B</span>
-          </div>
-          <div class="omtn-bars" id="omtn-bars" aria-label="16-dimensional OMTN01 float32 intent tensor"></div>
-          <div class="omtn-hex mono small" id="omtn-hex">Waiting for Local AI Agent to compile first OMTN01 intent tensor…</div>
-        </div>
-
-        <div class="glass canvas-card canvas-cern-bar">
-          <div class="block-h">
-            <h2><span class="lang-plain">Trainable CERN Physics Strands</span><span class="lang-tech">Trainable CERN Science Strands</span></h2>
-            <span class="badge sci-b-mode" id="canvas-cern-badge">CERN Live</span>
-          </div>
-          <div class="canvas-strand-pills" id="canvas-cern-strands" role="group" aria-label="Trainable CERN specialist strand datasets"></div>
-          <div class="canvas-cern-actions">
-            <button type="button" class="btn btn-sm btn-ghost" id="btn-canvas-omsc-clean">✓ Verify OMSC01</button>
-            <button type="button" class="btn btn-sm btn-ghost" id="btn-canvas-omsc-tamper">Flip 1 Bit (rc=61)</button>
-            <button type="button" class="btn btn-sm btn-ghost" id="btn-canvas-sync-spark"><svg class="ic"><use href="#i-sync"/></svg>Sync Spark</button>
-          </div>
-          <div class="mono small muted" id="canvas-omsc-out" style="margin-top:6px"></div>
-          <span class="vh" id="canvas-cern-meta">SHA-256 verified OpenWALDO strand datasets built from live CERN Open Data.</span>
-        </div>
+        </details>
       </div>
 
-      <div class="glass canvas-card canvas-test-card" id="canvas-test-card">
+      <div class="glass canvas-card canvas-test-card studio-col-try" id="canvas-test-card">
         <div class="block-h">
-          <h2><span class="lang-plain">Test Your Trained Model</span><span class="lang-tech">Instant Strand Playground</span></h2>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <select id="canvas-run-select" aria-label="Select forged model to test"><option value="">— train a model first —</option></select>
-            <select id="canvas-strand-select" aria-label="Choose braided spclip or solo specialist strand"><option value="all">All Strands (spclip)</option></select>
+          <h2>Try your AI</h2>
+          <div class="try-pickers">
+            <select id="canvas-run-select" aria-label="Select trained model to try"><option value="">— train a starter first —</option></select>
+            <select id="canvas-strand-select" aria-label="Filter by skill"><option value="all">All Skills</option></select>
           </div>
         </div>
-        <div class="out canvas-test-out" id="canvas-test-out" aria-live="polite"><span class="muted small">Once the Droids finish a run, test your braided strands or solo specialists right here.</span></div>
+        <div id="canvas-prompt-chips" class="prompt-chips" role="group" aria-label="Suggested prompts"></div>
+        <div class="out canvas-test-out" id="canvas-test-out" aria-live="polite"><span class="muted small">Pick a starter on the left to train your AI, then try asking it questions right here.</span></div>
         <div class="inline canvas-test-composer">
-          <input id="canvas-test-prompt" type="text" value="Q: What Higgs boson mass and discovery significance did ATLAS 13 TeV measure? A:" placeholder="Ask your trained strands anything…" autocomplete="off" spellcheck="false">
-          <button type="button" class="btn btn-primary" id="btn-canvas-test"><svg class="ic"><use href="#i-play"/></svg>Test</button>
+          <label for="canvas-test-prompt" class="vh">Prompt for your trained AI</label>
+          <input id="canvas-test-prompt" type="text" value="" placeholder="Ask your model something..." autocomplete="off" spellcheck="false">
+          <button type="button" class="btn btn-primary" id="btn-canvas-test"><svg class="ic"><use href="#i-play"/></svg>Run</button>
         </div>
       </div>
     </div>
-
-    <!-- Floating Bottom-Right Local AI Agent Chat Drawer & Launcher Pill -->
-    <div class="conv-main glass conv-chat-dock" id="conv-chat-dock" role="dialog" aria-label="Local AI Agent Chat" hidden>
-      <div class="conv-head">
-        <div class="conv-head-top">
-          <div>
-            <p class="eyebrow"><span class="lang-plain">Private Local AI Agent · Raw-Tensor Droids</span><span class="lang-tech">Local AI Agent ↔ Raw-Tensor (OMTN01) Droids</span></p>
-            <h1 class="conv-title"><span class="lang-plain">Ask your <span class="grad">Local AI Agent</span></span><span class="lang-tech"><span class="grad">Local AI Agent</span> → OMTN01 Droids</span></h1>
-          </div>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-conv-close" aria-label="Minimize Local AI Agent chat">✕</button>
-        </div>
-        <div class="conv-head-actions">
-          <span class="badge" id="agent-status-pill">Local Agent: probing…</span>
-          <span class="badge" id="agent-profile-pill">Memory: new</span>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-conv-new">New Chat</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-conv-forget" title="Clear locally remembered preferences">Forget Memory</button>
-        </div>
-      </div>
-
-      <div class="conv-starters" id="conv-starters" role="group" aria-label="One-click training goals"></div>
-
-      <div class="conv-messages" id="conv-messages" role="log" aria-live="polite" aria-label="Conversation with Local AI Agent" tabindex="0"></div>
-
-      <div class="conv-quick-row" id="conv-quick-replies" role="group" aria-label="Suggested replies"></div>
-
-      <form class="conv-composer" id="conv-form">
-        <label for="conv-input" class="vh">Tell your Local AI Agent what you want to train</label>
-        <input id="conv-input" type="text" placeholder="Tell your Local AI Agent what to train…" autocomplete="off" spellcheck="false">
-        <button type="submit" class="btn btn-primary" id="btn-conv-send"><svg class="ic"><use href="#i-send"/></svg>Send</button>
-      </form>
-    </div>
-
-    <button type="button" class="conv-chat-fab btn btn-primary" id="btn-conv-fab" aria-expanded="false" aria-controls="conv-chat-dock" title="Open Local AI Agent chat">
-      <span class="dot" aria-hidden="true"></span>
-      <span><span class="lang-plain">Local AI Agent</span><span class="lang-tech">AI Agent · OMTN01</span></span>
-    </button>
   </section>
 
-  <!-- ============ TINKERER BACKEND (100% BACKWARDS-COMPATIBLE MANUAL WORKBENCH) ============ -->
+  <!-- ============ ADVANCED WORKBENCH (PROGRESSIVE DISCLOSURE, HIDDEN BY DEFAULT) ============ -->
   <div id="tinkerer-workbench" class="tinkerer-workbench" hidden>
-    <div class="glass tinkerer-banner">
-      <div>
-        <b><span class="lang-plain">Tinkerer Backend (Full Manual Controls)</span><span class="lang-tech">Tinkerer Backend · Full Manual Workbench</span></b>
-        <span class="muted small"> — All original datasets, chain geometry sliders, Spiral-2048 MoE, distillation, 8-Pillar locks, and CERN Science analytics remain 100% intact.</span>
-      </div>
-      <div class="btn-row">
-        <button type="button" class="btn btn-sm btn-ghost" id="btn-science-mode" aria-pressed="false">CERN Analytics</button>
-        <button type="button" class="btn btn-sm btn-primary" id="btn-back-to-agent">← Back to Local AI Agent</button>
-      </div>
+    <div class="adv-return-bar">
+      <button id="btn-back-simple" class="btn-back-simple" type="button">← Back to Simple Studio</button>
+      <span class="muted small">Advanced Workbench — datasets, architecture, telemetry, distillation &amp; Science Lab</span>
     </div>
-  <section class="glass quick-train" aria-labelledby="qt-title">
+    <details id="adv-quickstart-details" class="adv-details">
+      <summary>Quick Train &amp; Spiral Presets</summary>
+      <section class="glass quick-train" aria-labelledby="qt-title">
     <div class="qt-head">
       <div>
         <p class="eyebrow"><span class="lang-plain">1-Click Quick Start · Private &amp; Offline · Zero Tracking</span><span class="lang-tech">1-Click Quick Train · Sovereign Intelligence · Zero Telemetry</span></p>
@@ -282,11 +287,8 @@
       <input id="qt-local-path" type="text" placeholder="/path/to/your/notes-or-code-folder" autocomplete="off" spellcheck="false">
       <button type="button" class="btn btn-forge" id="btn-qt-local"><svg class="ic"><use href="#i-bolt"/></svg><span class="lang-plain">Train on My Files</span><span class="lang-tech">Train My Data</span></button>
     </div>
-  </section>
-
-  <div class="adv-bar">
-    <span class="adv-label"><span class="lang-plain">Workspace Tabs <small class="muted">— explore training data, customize your AI, watch progress, chat, or open the Science Lab</small></span><span class="lang-tech">Advanced Workspace <small class="muted">— customize datasets, architecture, telemetry, playground, or distillation</small></span></span>
-  </div>
+      </section>
+    </details>
 
   <div class="tabs" role="tablist" aria-label="Studio stages" focusgroup="tablist nomemory">
     <button type="button" role="tab" id="tab-discover" aria-controls="panel-discover" aria-selected="true" focusgroupstart data-accent="c1"><span class="tab-n">1</span><span class="lang-plain">Pick Data</span><span class="lang-tech">Discover Data</span></button>

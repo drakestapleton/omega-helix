@@ -1408,6 +1408,139 @@ class StudioTestCase(unittest.TestCase):
             else:
                 os.environ["OMEGA_STUDIO_STATE_DIR"] = old_state
 
+    def test_agent_plain_english_start_now_cached_probe_and_server_time_import(self) -> None:
+        from unittest import mock
+        import agent_droids as studio_agent
+
+        # 1. server.py imports time (regression guard for /api/runtime/import-hf-bf16 default out_path)
+        self.assertTrue(hasattr(studio_server, "time"))
+        self.assertGreater(studio_server.time.time(), 0)
+
+        # 2. probe_local_agents uses 15s TTL cache and supports force_refresh
+        calls: list[str] = []
+
+        def fake_probe(candidate: tuple[str, str, str], timeout: float):
+            calls.append(candidate[0])
+            if candidate[0] == "ollama":
+                return {
+                    "name": "ollama",
+                    "base_url": candidate[2],
+                    "models": ["llama3"],
+                    "default_model": "llama3",
+                    "reachable": True,
+                }
+            return None
+
+        with mock.patch.object(studio_agent, "_probe_single_agent", side_effect=fake_probe):
+            res1 = studio_agent.probe_local_agents(force_refresh=True)
+            self.assertEqual(len(calls), 4)
+            self.assertEqual(len(res1), 1)
+            self.assertEqual(res1[0]["name"], "ollama")
+
+            # Cached call within TTL must not re-probe
+            res2 = studio_agent.probe_local_agents()
+            self.assertEqual(len(calls), 4)
+            self.assertEqual(res2[0]["name"], "ollama")
+
+            # force_refresh bypasses TTL cache
+            res3 = studio_agent.probe_local_agents(force_refresh=True)
+            self.assertEqual(len(calls), 8)
+            self.assertEqual(res3[0]["name"], "ollama")
+
+        # 3. Domain-matched suggested_prompt across science / code / docs / qwen3 / default
+        self.assertIn("Higgs", studio_agent.suggest_prompt_for_domain(studio_agent.DOM_SCIENCE))
+        self.assertIn("fn main", studio_agent.suggest_prompt_for_domain(studio_agent.DOM_CODE))
+        self.assertIn("Architecture", studio_agent.suggest_prompt_for_domain(studio_agent.DOM_DOCS))
+        self.assertIn("model", studio_agent.suggest_prompt_for_domain(studio_agent.DOM_QWEN3))
+
+        # 4. HTTP /api/agent/state starters + /api/agent/chat start_now=True & plain-English replies
+        old_state = os.environ.get("OMEGA_STUDIO_STATE_DIR")
+        os.environ["OMEGA_STUDIO_STATE_DIR"] = str(self.tmp_root / "agent_plain_state")
+        try:
+            with tempfile.TemporaryDirectory(prefix="helix-agent-plain-") as td:
+                srv = studio_server.create_server(host="127.0.0.1", port=0, workspace_dir=Path(td) / "runs", bin_dir=self.bin_dir)
+                port = srv.server_address[1]
+                th = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
+                th.start()
+                try:
+                    with mock.patch.object(studio_agent, "probe_local_agents", return_value=[]):
+                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/agent/state", timeout=5.0) as resp:
+                            st = json.loads(resp.read().decode("utf-8"))
+                        self.assertTrue(st["ok"])
+                        self.assertEqual(len(st["starters"]), 4)
+                        for card in st["starters"]:
+                            self.assertTrue(card.get("eta"), card)
+                            self.assertTrue(card.get("suggested_prompt"), card)
+                            for bad_tok in ("OMTN01", "spclip", "spforge", "Merkle"):
+                                self.assertNotIn(bad_tok, card["title"])
+                                self.assertNotIn(bad_tok, card["subtitle"])
+
+                        # start_now=True sets auto_launch=True without mutating persisted auto_pilot
+                        req_code = urllib.request.Request(
+                            f"http://127.0.0.1:{port}/api/agent/chat",
+                            data=json.dumps({
+                                "message": "Train a fast code assistant",
+                                "auto_pilot": False,
+                                "start_now": True,
+                            }).encode("utf-8"),
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(req_code, timeout=5.0) as resp:
+                            ch_code = json.loads(resp.read().decode("utf-8"))
+                        self.assertTrue(ch_code["ok"])
+                        self.assertEqual(ch_code["mode"], "plan")
+                        self.assertTrue(ch_code["auto_launch"])
+                        self.assertFalse(ch_code["profile"]["auto_pilot"])
+                        self.assertIn("fn main", ch_code["suggested_prompt"])
+                        self.assertEqual(ch_code["suggested_prompt"], ch_code["plan"]["suggested_prompt"])
+                        for bad_tok in ("OMTN01", "spclip", "spforge", "Merkle"):
+                            self.assertNotIn(bad_tok, ch_code["reply"])
+
+                        # Local folder starter with start_now=True stays in interview mode cleanly
+                        req_dir = urllib.request.Request(
+                            f"http://127.0.0.1:{port}/api/agent/chat",
+                            data=json.dumps({
+                                "message": "I want to train a specialist strand on my own local folder.",
+                                "start_now": True,
+                            }).encode("utf-8"),
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(req_dir, timeout=5.0) as resp:
+                            ch_dir = json.loads(resp.read().decode("utf-8"))
+                        self.assertTrue(ch_dir["ok"])
+                        self.assertEqual(ch_dir["mode"], "interview")
+                        self.assertFalse(ch_dir["auto_launch"])
+                        self.assertNotIn("OMTN01", ch_dir["reply"])
+
+                        # /api/runtime/import-hf-bf16 without out_path fails on missing hf_dir, never NameError on time
+                        req_bf = urllib.request.Request(
+                            f"http://127.0.0.1:{port}/api/runtime/import-hf-bf16",
+                            data=json.dumps({"hf_dir": str(Path(td) / "missing_hf")}).encode("utf-8"),
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        )
+                        try:
+                            urllib.request.urlopen(req_bf, timeout=5.0)
+                            self.fail("expected 400 for missing hf_dir")
+                        except urllib.error.HTTPError as e:
+                            try:
+                                self.assertEqual(e.code, 400)
+                                err_doc = json.loads(e.read().decode("utf-8"))
+                                self.assertNotIn("name 'time' is not defined", err_doc.get("error", ""))
+                            finally:
+                                e.close()
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+                    th.join(timeout=3.0)
+        finally:
+            if old_state is None:
+                os.environ.pop("OMEGA_STUDIO_STATE_DIR", None)
+            else:
+                os.environ["OMEGA_STUDIO_STATE_DIR"] = old_state
+
 
 if __name__ == "__main__":
     unittest.main()
