@@ -519,6 +519,11 @@ put vfst 0 va_base
 put vfst 1 cap
 put vfst 2 foff
 put vfst 3 0
+if gt cap 100663296
+put vfst 4 88080384
+else
+put vfst 4 0
+end
 put nvnext 0 va_base
 put nvreg 1 1
 put nvstage 0 17
@@ -560,9 +565,15 @@ if eq slot 96
 put nverr 0 neg long 24
 ret neg long 1
 end
-cur = get vfst 3
 cap = get vfst 1
-if or gt cur cap gt size sub cap cur
+use_c = or cached le cap 100663296
+cur = get vfst 3
+lim = ulong 88080384
+if use_c
+cur = get vfst 4
+lim = cap
+end
+if or gt cur lim gt size sub lim cur
 put nverr 0 neg long 12
 put nvfault 0 1
 ret neg long 1
@@ -582,7 +593,11 @@ put nverr 0 r
 put nvfault 0 1
 ret neg long 1
 end
+if use_c
+put vfst 4 add cur size
+else
 put vfst 3 add cur size
+end
 put nvnext 0 add va size
 put nvmobj slot 0
 put nvmlen slot size
