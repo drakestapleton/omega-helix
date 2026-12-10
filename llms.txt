@@ -1,6 +1,7 @@
 # Omega Helix (`omega-helix`) — AI Agent Driver Guide
 
-> Pure-Omega, Zero-CUDA, DNA-Chained LLM & Merkle Specialist Strand Engine (`OLLMSP01` + `spclip`).
+> Loop 1 Closed-Loop Verifiable-Reward RSI Training, Routing & Merkle Specialist Strand Engine (`OLLMSP01`/`OLLMSP02` + `spclip`) for AI agents on bare silicon (Zero-CUDA, Pure Seeded `OM-2`, local **Omega Studio** app).
+> Turns verified `(spec/contract -> .om -> binary/SASS telemetry -> Lean 4 -> killed neg_ctrl_* mutants)` tuples into compounding local Spark capability under the Non-Negotiable Epistemic Floor (`0 sorry`, `0 native_decide`, `-DwarningAsError=true`, `rc=61` tamper/mutant kills, multi-node bit-exact parity, `XID_DELTA=0`, explicit `OPEN`/`NOT_RUN`/`NOT_QUALIFIED` boundaries).
 
 ## Quick Discovery (Machine-Readable JSON)
 
