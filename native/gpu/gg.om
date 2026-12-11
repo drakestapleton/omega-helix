@@ -2296,6 +2296,9 @@ i = add add i0 lead j
 x = bitcast uint f32 ggupv i
 m = mapset st mul j 4 4 ulong x
 end
+note the host just rewrote the cached staging pages: drop their GPU L2 lines before COPY reads them
+note (gkbody emits L2_SYSMEM_NCOH_INVALIDATE and clears gkinv), or chunk q may read chunk q-1's data
+put gkinv 0 1
 ggew 19 mainn mapaddr st add mapaddr h add off0 mul lead 4
 end
 tail = sub remn mainn
@@ -2365,6 +2368,8 @@ for j ulong mainn
 x = bitcast uint f32 omvg add add s lead j
 m = mapset st mul j 4 4 ulong x
 end
+note as in ggupc: invalidate stale L2 lines of the rewritten staging pages before this COPY
+put gkinv 0 1
 ggew 19 mainn mapaddr st add mapaddr h add o mul lead 4
 end
 tail = sub remn mainn
