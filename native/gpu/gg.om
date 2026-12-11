@@ -302,7 +302,9 @@ ret le mul get og 6 get og 3 65535
 end
 
 note open the chip and emit the kernels for the dims in og
+global ggst_h long 1
 fn ggopen to void
+put ggst_h 0 0
 if not ggok
 ggdie 1
 end
@@ -2239,12 +2241,66 @@ note forward error on the chip that gcmp2's FP check must name).
 const OMUTF ulong 1
 
 note W[i] as f32 for i in chunk q of P (a loop runs at most 999999 passes)
+fn ggst_get to long
+st = get ggst_h 0
+if le st 0
+st = nvalloc_ex 4194304 true false
+if le st 0
+ggdie 86
+end
+put ggst_h 0 st
+end
+ret st
+end
+fn ggst_pull off ulong n ulong to ulong
+st = ggst_get
+al = mul div off 16 16
+lead = div sub off al 4
+tot = mul div add add n lead 3 4 4
+ggew 19 tot add mapaddr get gbmem 5 al mapaddr st
+ret lead
+end
 fn ggupc q ulong p ulong to void
 h = get gbmem 5
 wo = get gga 0
 i0 = mul q OCH
-for j ulong sub oce q p i0
+n = sub oce q p i0
+if eq get nvdisc 0 0
+for j ulong n
 i = add i0 j
+x = bitcast uint f32 ggupv i
+m = mapset h add wo mul i 4 4 ulong x
+end
+ret
+end
+st = ggst_get
+off0 = add wo mul i0 4
+r0 = rem div off0 4 4
+lead = ulong 0
+if ne r0 0
+lead = sub 4 r0
+end
+if gt lead n
+lead = n
+end
+for j ulong lead
+i = add i0 j
+x = bitcast uint f32 ggupv i
+m = mapset h add wo mul i 4 4 ulong x
+end
+remn = sub n lead
+mainn = mul div remn 4 4
+if gt mainn 0
+for j ulong mainn
+i = add add i0 lead j
+x = bitcast uint f32 ggupv i
+m = mapset st mul j 4 4 ulong x
+end
+ggew 19 mainn mapaddr st add mapaddr h add off0 mul lead 4
+end
+tail = sub remn mainn
+for j ulong tail
+i = add add add i0 lead mainn j
 x = bitcast uint f32 ggupv i
 m = mapset h add wo mul i 4 4 ulong x
 end
@@ -2282,16 +2338,56 @@ note n values of the Adam pool from s as f32 to arena byte offset o + 4 j, and b
 note Adam moment)
 fn ggupmc s ulong o ulong n ulong to void
 h = get gbmem 5
+if eq get nvdisc 0 0
 for j ulong n
 x = bitcast uint f32 omvg add s j
 m = mapset h add o mul j 4 4 ulong x
 end
+ret
+end
+st = ggst_get
+r0 = rem div o 4 4
+lead = ulong 0
+if ne r0 0
+lead = sub 4 r0
+end
+if gt lead n
+lead = n
+end
+for j ulong lead
+x = bitcast uint f32 omvg add s j
+m = mapset h add o mul j 4 4 ulong x
+end
+remn = sub n lead
+mainn = mul div remn 4 4
+if gt mainn 0
+for j ulong mainn
+x = bitcast uint f32 omvg add add s lead j
+m = mapset st mul j 4 4 ulong x
+end
+ggew 19 mainn mapaddr st add mapaddr h add o mul lead 4
+end
+tail = sub remn mainn
+for j ulong tail
+jj = add add lead mainn j
+x = bitcast uint f32 omvg add s jj
+m = mapset h add o mul jj 4 4 ulong x
+end
 end
 
 fn ggdnmc s ulong o ulong n ulong to void
+if eq get nvdisc 0 0
 h = get gbmem 5
 for j ulong n
 x = uint mapget h add o mul j 4 4
+omvp add s j f64 bitcast f32 x
+end
+ret
+end
+lead = ggst_pull o n
+st = get ggst_h 0
+for j ulong n
+x = uint mapget st mul add lead j 4 4
 omvp add s j f64 bitcast f32 x
 end
 end
@@ -2439,16 +2535,32 @@ chunk = sub slen done
 if gt chunk 1048576
 chunk = 1048576
 end
+p2 = ulong 0
+if eq get nvdisc 0 0
 r = mapread gb add src_off done opw 0 chunk
 if ne r long chunk
 exit 70
 end
-p2 = ulong 0
 if eq add done chunk slen
 p2 = pad
 ock5_pad0 chunk p2
 end
 curh = ggsave_ck5_hash gb add src_off done chunk p2 curh
+else
+nf = div add chunk 3 4
+lead = ggst_pull add src_off done nf
+st = get ggst_h 0
+lo = mul lead 4
+r = mapread st lo opw 0 chunk
+if ne r long chunk
+exit 70
+end
+if eq add done chunk slen
+p2 = pad
+ock5_pad0 chunk p2
+end
+curh = ggsave_ck5_hash st lo chunk p2 curh
+end
 tb = add chunk p2
 ocwput_opw curp tb
 curp = add curp tb
@@ -2588,12 +2700,22 @@ end
 
 note chip parameters [a, a + n) back into the parameter banks as f64 (n at most OCH)
 fn ggdnwr a ulong n ulong to void
+if eq get nvdisc 0 0
 h = get gbmem 5
 o = get gga 0
 for j ulong n
 i = add a j
 x = uint mapget h add o mul i 4 4
 owp i f64 bitcast f32 x
+end
+ret
+end
+o = add get gga 0 mul a 4
+lead = ggst_pull o n
+st = get ggst_h 0
+for j ulong n
+x = uint mapget st mul add lead j 4 4
+owp add a j f64 bitcast f32 x
 end
 end
 
