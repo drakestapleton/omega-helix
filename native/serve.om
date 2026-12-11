@@ -367,6 +367,7 @@ global sv_o f64 2048
 global sv_hm f64 2048
 global sv_z f64 2048
 global sv_fp f64 8192
+global sv_in f64 8192
 global sv_att f64 32768
 global sv_clip_lp f64 *
 global sv_clip_ent f64 4
@@ -3243,7 +3244,7 @@ s1 = 0.0f64
 s2 = 0.0f64
 s3 = 0.0f64
 for i ulong r
-a = get sv_fp i
+a = get sv_in i
 s0 = add s0 mul a get ow wi
 s1 = add s1 mul a get ow add wi 1
 s2 = add s2 mul a get ow add wi 2
@@ -3259,7 +3260,7 @@ end
 fn svf_mv1_a wi ulong r ulong c ulong to f64
 s = 0.0f64
 for i ulong r
-a = get sv_fp i
+a = get sv_in i
 s = add s mul a get ow wi
 wi = add wi c
 end
@@ -3272,7 +3273,7 @@ s1 = 0.0f64
 s2 = 0.0f64
 s3 = 0.0f64
 for i ulong r
-a = get sv_fp i
+a = get sv_in i
 s0 = add s0 mul a get oww wi
 s1 = add s1 mul a get oww add wi 1
 s2 = add s2 mul a get oww add wi 2
@@ -3288,7 +3289,7 @@ end
 fn svf_mv1_b wi ulong r ulong c ulong to f64
 s = 0.0f64
 for i ulong r
-a = get sv_fp i
+a = get sv_in i
 s = add s mul a get oww wi
 wi = add wi c
 end
@@ -3364,13 +3365,13 @@ end
 fn svf_loadx src ulong r ulong to void
 if eq src 0
 for i ulong r
-put sv_fp i get sv_a i
+put sv_in i get sv_a i
 end
 ret
 end
 if eq src 1
 for i2 ulong r
-put sv_fp i2 get sv_o i2
+put sv_in i2 get sv_o i2
 end
 ret
 end
@@ -3380,7 +3381,7 @@ v = get sv_fp i3
 if le v 0.0
 v = 0.0f64
 end
-put sv_fp i3 v
+put sv_in i3 v
 end
 end
 end
