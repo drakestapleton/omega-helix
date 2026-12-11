@@ -9,6 +9,7 @@ text agdrve "OLLM_DRIVER=aien"
 text vfdrve "OLLM_DRIVER=vfio"
 text vfkshm "/tmp/omega_vfio_kern.shm"
 text vfvram "/dev/shm/omega_vfio_vram.bin"
+text vfvramlk "/tmp/omega_vfio_vram.lock"
 global nvdrv uchar 1
 global agenv uchar 64
 global vfst ulong 6
@@ -462,6 +463,32 @@ ret false
 end
 ret true
 end
+fn vflock_get to bool
+om = umask 0
+lfd = int fopen vfvramlk 0 len vfvramlk 66 438
+om2 = umask int om
+if lt lfd 0
+put nverr 0 long lfd
+ret false
+end
+fc = fchmod lfd 438
+fl = flock lfd 6
+if ne fl 0
+c = fclose lfd
+put nverr 0 neg long 16
+ret false
+end
+put nvfd 3 lfd
+ret true
+end
+fn vflock_put to void
+lfd = get nvfd 3
+if ge lfd 0
+u = flock lfd 8
+c = fclose lfd
+put nvfd 3 neg int 1
+end
+end
 fn vffull to bool
 if ne get nvfault 0 0
 put nverr 0 neg long 5
@@ -481,24 +508,37 @@ put nvobj i 0
 end
 put nverr 0 0
 put nvstage 0 1
+if not vflock_get
+put nvstage 0 2
+put nvstate 0 0
+ret false
+end
 kfd = fopen vfkshm 0 len vfkshm 2 0
 if lt kfd 0
 put nverr 0 kfd
+vflock_put
+put nvstate 0 0
 ret false
 end
 ksh = mapnew int kfd 0 2097152 3 1
 kc = fclose int kfd
 if le ksh 0
 put nverr 0 ksh
+vflock_put
+put nvstate 0 0
 ret false
 end
 if ne mapget ksh 0 8 5714301938159472177
 d = mapdrop ksh
 put nverr 0 neg long 22
+vflock_put
+put nvstate 0 0
 ret false
 end
 put nvbar 0 ksh
 if not vfrpc ksh 6 0 0
+vflock_put
+put nvstate 0 0
 ret false
 end
 va_base = mapget ksh 120 8
@@ -507,11 +547,15 @@ foff = mapget ksh 136 8
 shm_ok = mapget ksh 144 8
 if or eq shm_ok 0 or eq cap 0 eq va_base 0
 put nverr 0 neg long 19
+vflock_put
+put nvstate 0 0
 ret false
 end
 vfd = fopen vfvram 0 len vfvram 2 0
 if lt vfd 0
 put nverr 0 vfd
+vflock_put
+put nvstate 0 0
 ret false
 end
 put nvfd 0 int vfd
@@ -754,6 +798,9 @@ ok = false
 end
 put nvobj 0 0
 end
+end
+if eq get nvdrv 0 2
+vflock_put
 end
 for j ulong len nvfd
 i = sub 3 j
@@ -1660,6 +1707,12 @@ ret true
 end
 now = monons
 if or lt now start ge sub now start long budget
+if eq get nvdrv 0 2
+ksh = get nvbar 0
+if gt ksh 0
+fo = vfrpc ksh 13 0 0
+end
+end
 put nverr 0 neg long 110
 put nvfault 0 1
 ret false
