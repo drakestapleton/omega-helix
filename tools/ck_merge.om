@@ -1,0 +1,399 @@
+om2
+note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note ck_merge.om -- 100% Pure Seeded OM-2 Streaming OLLMCK03 Checkpoint Merger & Task-Vector Grafter
+note Usage:
+note   2-way LERP:  ck_merge CK_B CK_A OUT_CK ALPHA_MILLI
+note                w_out = (1 - alpha)*w_B + alpha*w_A  (alpha = ALPHA_MILLI / 1000.0)
+note   3-way Graft: ck_merge CK_0 CK_B CK_A OUT_CK WB_MILLI WA_MILLI
+note                w_out = w_0 + (WB/1000)*(w_B - w_0) + (WA/1000)*(w_A - w_0)
+note Zero C, zero GCC, zero Python. Computes exact OLLMCK03 FNV-1a body hash at header offset 136.
+
+const CHUNK_BYTES ulong 1048576
+const CHUNK_F64   ulong 131072
+const FNV_OFFSET  ulong 14695981039346656037
+const FNV_PRIME   ulong 1099511628211
+const MAGIC_CK03  ulong 3688530847248174159
+
+global hdr0  uchar 144
+global hdr1  uchar 144
+global hdr2  uchar 144
+global buf0  uchar 1048576
+global buf1  uchar 1048576
+global buf2  uchar 1048576
+global obuf  uchar 1048576
+global pbuf  uchar 1024
+global nbuf  uchar 64
+global sbuf  uchar 256
+global slen  ulong 1
+
+text t_ok   "CK_MERGE_OK mode="
+text t_p    " params="
+text t_hash " fnv1a=0x"
+text t_nl   "\n"
+text t_err  "CK_MERGE_ERR code="
+
+fn sflush to void
+  n = get slen 0
+  if gt n ulong 0
+    w = write 1 sbuf 0 n
+    put slen 0 ulong 0
+  end
+end
+
+fn sput c uchar to void
+  n = get slen 0
+  if ge n ulong 240
+    sflush
+    n = ulong 0
+  end
+  put sbuf n c
+  put slen 0 add n ulong 1
+end
+
+fn sstr s view uchar * to void
+  for i ulong len s bound 128
+    sput get s i
+  end
+end
+
+fn sdec v ulong to void
+  if eq v ulong 0
+    sput uchar 48
+    ret
+  end
+  tmp = v
+  d = ulong 0
+  while gt tmp ulong 0 bound 24
+    put nbuf d uchar add rem tmp ulong 10 ulong 48
+    tmp = div tmp ulong 10
+    d = add d ulong 1
+  end
+  while gt d ulong 0 bound 24
+    d = sub d ulong 1
+    sput get nbuf d
+  end
+end
+
+fn shex64 v ulong to void
+  for i ulong 16 bound 16
+    sh = mul sub ulong 15 i ulong 4
+    nib = and shr v sh ulong 15
+    if lt nib ulong 10
+      sput uchar add nib ulong 48
+    else
+      sput uchar add sub nib ulong 10 ulong 97
+    end
+  end
+end
+
+fn fail code ulong to void
+  sstr t_err
+  sdec code
+  sstr t_nl
+  sflush
+  exit int code
+end
+
+fn parse_i64_arg idx ulong to long
+  n = argread idx nbuf ulong 0 ulong 60
+  if le n long 0
+    fail ulong 2
+  end
+  isneg = ulong 0
+  i = ulong 0
+  if eq get nbuf 0 uchar 45
+    isneg = ulong 1
+    i = ulong 1
+  end
+  acc = ulong 0
+  while lt i ulong n bound 60
+    c = ulong get nbuf i
+    if or lt c ulong 48 gt c ulong 57
+      fail ulong 3
+    end
+    acc = add mul acc ulong 10 sub c ulong 48
+    i = add i ulong 1
+  end
+  if eq isneg ulong 1
+    ret sub long 0 long acc
+  end
+  ret long acc
+end
+
+fn open_ro_arg idx ulong to int
+  n = argread idx pbuf ulong 0 ulong 1000
+  if le n long 0
+    fail ulong 4
+  end
+  fd = fopen pbuf ulong 0 ulong n 0 0
+  if lt fd long 0
+    fail ulong 5
+  end
+  ret int fd
+end
+
+fn open_rw_arg idx ulong to int
+  n = argread idx pbuf ulong 0 ulong 1000
+  if le n long 0
+    fail ulong 6
+  end
+  fd = fopen pbuf ulong 0 ulong n 577 420
+  if lt fd long 0
+    fail ulong 7
+  end
+  ret int fd
+end
+
+fn get_u64_hdr0 off ulong to ulong
+  v = ulong 0
+  for k ulong 8 bound 8
+    v = or v shl ulong get hdr0 add off k mul k ulong 8
+  end
+  ret v
+end
+
+fn get_u64_hdr1 off ulong to ulong
+  v = ulong 0
+  for k ulong 8 bound 8
+    v = or v shl ulong get hdr1 add off k mul k ulong 8
+  end
+  ret v
+end
+
+fn get_u64_hdr2 off ulong to ulong
+  v = ulong 0
+  for k ulong 8 bound 8
+    v = or v shl ulong get hdr2 add off k mul k ulong 8
+  end
+  ret v
+end
+
+fn put_u64_hdr1 off ulong v ulong to void
+  for k ulong 8 bound 8
+    put hdr1 add off k uchar and shr v mul k ulong 8 ulong 255
+  end
+end
+
+fn get_u64_b0 off ulong to ulong
+  v = ulong 0
+  for k ulong 8 bound 8
+    v = or v shl ulong get buf0 add off k mul k ulong 8
+  end
+  ret v
+end
+
+fn get_u64_b1 off ulong to ulong
+  v = ulong 0
+  for k ulong 8 bound 8
+    v = or v shl ulong get buf1 add off k mul k ulong 8
+  end
+  ret v
+end
+
+fn get_u64_b2 off ulong to ulong
+  v = ulong 0
+  for k ulong 8 bound 8
+    v = or v shl ulong get buf2 add off k mul k ulong 8
+  end
+  ret v
+end
+
+fn put_u64_obuf off ulong v ulong to void
+  for k ulong 8 bound 8
+    put obuf add off k uchar and shr v mul k ulong 8 ulong 255
+  end
+end
+
+fn pread_exact_b0 fd int pos ulong n ulong to void
+  got = ulong 0
+  while lt got n bound 1024
+    r = pread fd buf0 got sub n got long add pos got
+    if le r long 0
+      fail ulong 10
+    end
+    got = add got ulong r
+  end
+end
+
+fn pread_exact_b1 fd int pos ulong n ulong to void
+  got = ulong 0
+  while lt got n bound 1024
+    r = pread fd buf1 got sub n got long add pos got
+    if le r long 0
+      fail ulong 11
+    end
+    got = add got ulong r
+  end
+end
+
+fn pread_exact_b2 fd int pos ulong n ulong to void
+  got = ulong 0
+  while lt got n bound 1024
+    r = pread fd buf2 got sub n got long add pos got
+    if le r long 0
+      fail ulong 12
+    end
+    got = add got ulong r
+  end
+end
+
+fn pwrite_exact_obuf fd int pos ulong n ulong to void
+  sent = ulong 0
+  while lt sent n bound 1024
+    w = pwrite fd obuf sent sub n sent long add pos sent
+    if le w long 0
+      fail ulong 13
+    end
+    sent = add sent ulong w
+  end
+end
+
+fn fnv1a_obuf h ulong n ulong to ulong
+  x = h
+  for i ulong n bound 1048576
+    x = mul xor x ulong get obuf i FNV_PRIME
+  end
+  ret x
+end
+
+fn main to int
+  ac = argcnt
+  if and ne ac long 5 ne ac long 7
+    fail ulong 1
+  end
+
+  mode = ulong 2
+  fd0 = int 0
+  fd1 = int 0
+  fd2 = int 0
+  fdo = int 0
+  wB_m = long 0
+  wA_m = long 0
+
+  if eq ac long 5
+    note 2-way LERP: ck_merge CK_B CK_A OUT_CK ALPHA_MILLI
+    mode = ulong 2
+    fd1 = open_ro_arg ulong 1
+    fd2 = open_ro_arg ulong 2
+    fdo = open_rw_arg ulong 3
+    wA_m = parse_i64_arg ulong 4
+    wB_m = sub long 1000 wA_m
+  else
+    note 3-way Graft: ck_merge CK_0 CK_B CK_A OUT_CK WB_MILLI WA_MILLI
+    mode = ulong 3
+    fd0 = open_ro_arg ulong 1
+    fd1 = open_ro_arg ulong 2
+    fd2 = open_ro_arg ulong 3
+    fdo = open_rw_arg ulong 4
+    wB_m = parse_i64_arg ulong 5
+    wA_m = parse_i64_arg ulong 6
+  end
+
+  r1 = pread fd1 hdr1 ulong 0 ulong 144 long 0
+  r2 = pread fd2 hdr2 ulong 0 ulong 144 long 0
+  if or ne r1 long 144 ne r2 long 144
+    fail ulong 20
+  end
+  mg1 = get_u64_hdr1 ulong 0
+  mg2 = get_u64_hdr2 ulong 0
+  if or ne mg1 MAGIC_CK03 ne mg2 MAGIC_CK03
+    fail ulong 21
+  end
+  np = get_u64_hdr1 ulong 96
+  if or eq np ulong 0 ne np get_u64_hdr2 ulong 96
+    fail ulong 22
+  end
+
+  if eq mode ulong 3
+    r0 = pread fd0 hdr0 ulong 0 ulong 144 long 0
+    if ne r0 long 144
+      fail ulong 23
+    end
+    if or ne get_u64_hdr0 ulong 0 MAGIC_CK03 ne get_u64_hdr0 ulong 96 np
+      fail ulong 24
+    end
+  end
+
+  cB = div f64 wB_m 1000.0
+  cA = div f64 wA_m 1000.0
+  h = FNV_OFFSET
+  pos = ulong 144
+  pbytes = mul np ulong 8
+
+  note Phase 1: Merge parameter weights [0 .. 8*P)
+  done = ulong 0
+  while lt done pbytes bound 100000
+    nb = sub pbytes done
+    if gt nb CHUNK_BYTES
+      nb = CHUNK_BYTES
+    end
+    nf = div nb ulong 8
+    pread_exact_b1 fd1 pos nb
+    pread_exact_b2 fd2 pos nb
+    if eq mode ulong 2
+      for j ulong nf bound 131072
+        off = mul j ulong 8
+        vb = bitcast f64 get_u64_b1 off
+        va = bitcast f64 get_u64_b2 off
+        vo = add mul cB vb mul cA va
+        put_u64_obuf off bitcast ulong vo
+      end
+    else
+      pread_exact_b0 fd0 pos nb
+      for j ulong nf bound 131072
+        off = mul j ulong 8
+        v0 = bitcast f64 get_u64_b0 off
+        vb = bitcast f64 get_u64_b1 off
+        va = bitcast f64 get_u64_b2 off
+        vo = add v0 add mul cB sub vb v0 mul cA sub va v0
+        put_u64_obuf off bitcast ulong vo
+      end
+    end
+    h = fnv1a_obuf h nb
+    pwrite_exact_obuf fdo pos nb
+    pos = add pos nb
+    done = add done nb
+  end
+
+  note Phase 2: Stream m and v moments (16*P bytes) verbatim from CK_B and fold into FNV-1a
+  mvbytes = mul np ulong 16
+  done = ulong 0
+  while lt done mvbytes bound 200000
+    nb = sub mvbytes done
+    if gt nb CHUNK_BYTES
+      nb = CHUNK_BYTES
+    end
+    pread_exact_b1 fd1 pos nb
+    for i ulong nb bound 1048576
+      put obuf i get buf1 i
+    end
+    h = fnv1a_obuf h nb
+    pwrite_exact_obuf fdo pos nb
+    pos = add pos nb
+    done = add done nb
+  end
+
+  note Phase 3: Stamp FNV-1a hash into header offset 136 and write 144-byte header at offset 0
+  put_u64_hdr1 ulong 136 h
+  w = pwrite fdo hdr1 ulong 0 ulong 144 long 0
+  if ne w long 144
+    fail ulong 30
+  end
+
+  if eq mode ulong 3
+    c0 = fclose fd0
+  end
+  c1 = fclose fd1
+  c2 = fclose fd2
+  co = fclose fdo
+
+  sstr t_ok
+  sdec mode
+  sstr t_p
+  sdec np
+  sstr t_hash
+  shex64 h
+  sstr t_nl
+  sflush
+  ret 0
+end
