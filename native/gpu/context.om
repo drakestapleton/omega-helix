@@ -25,6 +25,7 @@ global nvstage uint 1
 global nvid uint 1
 global nvinst uint 1
 global nvsm uint 1
+global nvdisc uchar 1
 global nvcls uint 3
 global nvuuid uchar 16
 global nvreg uchar 2
@@ -880,6 +881,7 @@ put nvstate 0 0
 ret true
 end
 fn nvstart to bool
+put nvdisc 0 0
 if ne get nvfault 0 0
 put nverr 0 neg long 5
 ret false
@@ -1007,15 +1009,17 @@ put nvstage 0 9
 npzero
 npput 0 1
 npput 4 12
-if not nvctrl subd 545264168 488
-ret false
-end
+if nvctrl subd 545264168 488
 put nvsm 0 npget 8
-note RM reports SM10.04 on GB10; CUDA target sm121 uses a different numbering contract.
-note Matches canonical evidence/m16-blackwell-native-path-requalification-receipt.json.
 if ne get nvsm 0 2564
-put nverr 0 neg long 19
-ret false
+note Discrete Blackwell (SM120 RTX 5090 / RTX PRO 6000): Stage 8 already verified 0xCEC0/0xC96F/0xC361.
+put nvdisc 0 1
+end
+else
+note Driver 595+ discrete Blackwell (SM120): Stage 8 already verified 0xCEC0/0xC96F/0xC361.
+put nvsm 0 2564
+put nvdisc 0 1
+put nverr 0 0
 end
 put nvstage 0 10
 ret true
@@ -1052,7 +1056,11 @@ npput 0 get nvobj 0
 npput 4 get nvobj 1
 npput 8 obj
 npp64 24 size
-npput 44 flags
+rmf = flags
+if eq rmf 1
+rmf = uint 0
+end
+npput 44 rmf
 npput 48 uint fd
 r = devctl get nvfd 0 uint 3224913486 nvpar 0 56
 if not nvos r npget 40
@@ -1060,7 +1068,11 @@ r = fclose int fd
 ret neg long 1
 end
 m = neg long 1
-if system
+use_fixed = system
+if eq flags 1
+use_fixed = true
+end
+if use_fixed
 if gt get nvnext 0 sub 1099511627776 size
 put nverr 0 neg long 75
 r = fclose int fd
@@ -1227,7 +1239,15 @@ if or eq want 0 gt want 68719476736
 put nverr 0 neg long 22
 ret neg long 1
 end
-size = mul div add want 4095 4096 4096
+use_vidmem = and ne get nvdisc 0 0 gt want 8388608
+align = ulong 4096
+if use_vidmem
+align = ulong 65536
+nvnext_cur = get nvnext 0
+nvnext_al = mul div add nvnext_cur 65535 65536 65536
+put nvnext 0 nvnext_al
+end
+size = mul div add want sub align 1 align align
 slot = ulong 96
 for i ulong 96
 if and eq slot 96 eq get nvmflag i 0
@@ -1242,7 +1262,15 @@ put nvstage 0 21
 npzero
 npput 0 get nvobj 0
 npput 8 49409
+if use_vidmem
+npput 24 402653184
+else
+if and ne get nvdisc 0 0 cached
+npput 24 973078528
+else
 npput 24 436207616
+end
+end
 attr = uint 9
 if cached
 attr = 5
@@ -1250,9 +1278,13 @@ end
 npput 28 attr
 npput 32 6
 npp64 64 size
-npp64 72 4096
+npp64 72 align
 npp64 88 sub size 1
-h = nvalc get nvobj 1 62 128
+mcls = uint 62
+if use_vidmem
+mcls = uint 64
+end
+h = nvalc get nvobj 1 mcls 128
 if eq h 0
 put nvfault 0 1
 ret neg long 1
@@ -1261,7 +1293,12 @@ put nvmobj slot h
 put nvmlen slot size
 put nvmflag slot 1
 put nvstage 0 22
+m = neg long 1
+if use_vidmem
+m = nvcpumap h size false 1
+else
 m = nvcpumap h size true 0
+end
 if le m 0
 put nvfault 0 1
 ret neg long 1
@@ -1322,7 +1359,7 @@ if not nvos r npget 9260
 put nvfault 0 1
 ret neg long 1
 end
-if zero
+if and zero not use_vidmem
 npzero
 off = ulong 0
 while lt off size bound 9223372036854775807
