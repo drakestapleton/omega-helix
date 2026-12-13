@@ -163,6 +163,7 @@ text svoptcx "ctx="
 text svoptkv "kvcache="
 text svoptkb "kvblks="
 text svoptst "strand="
+text svoptsp2 "sp2="
 text svtra "Retry-After"
 text svone "1"
 text svport "PORT "
@@ -330,6 +331,8 @@ global sv_st_wn ulong 4
 global sv_st_bio ulong 4
 global sv_st_arg ulong 4
 global sv_st_skp ulong 4
+global sv_sp2_arg ulong 64
+global sv_sp2_st ulong 4
 
 note Persistent per-slot request & HTTP state (up to SV_MAX_SLOTS = 8 concurrent slots)
 global svs_active ulong 8
@@ -2629,6 +2632,7 @@ put sv_st_bio k3 bio
 bio = add bio sub get sv_st_sl k3 bl
 off = add off nspec
 end
+put sv_sp2_st 1 off
 end
 
 note sv_init_strands: validate 0..4 OLLMSP01 packs, grow og[5] to max_L, store suffix weights in ocs
@@ -2671,6 +2675,51 @@ end
 end
 put og 48 get og 5
 put sv_cfg 9 k
+end
+
+note sv_load_sp2_one: load one OLLMSP02 CLI option sp2=PATH[@WEIGHT] into spiral slot k
+fn sv_load_sp2_one k ulong base_h ulong to void
+ai = get sv_sp2_arg k
+n = oargp ai
+atpos = ulong 0
+p = ulong 4
+while lt p n bound 4096
+if eq ulong get oarg p 64
+atpos = p
+break
+end
+p = add p 1
+end
+w = 1.0f64
+plen = sub n 4
+if gt atpos 0
+plen = sub atpos 4
+w = sp2_parse_w_buf add atpos 1 sub n add atpos 1
+end
+if or eq plen 0 gt plen OVARG_STR
+exit 2
+end
+for j ulong plen
+put oarg j get oarg add 4 j
+end
+ovp_set 0 plen
+sp2_load_pack_chord OVARG_BASE k base_h w
+end
+
+note sv_init_sp2: validate and load 0..64 OLLMSP02 strands in canonical (sid, sha256) chord order
+fn sv_init_sp2 to void
+nsp2 = get sv_sp2_st 0
+put sp2_st 0 0
+if eq nsp2 0
+ret
+end
+base_h = get sv_cfg 8
+put sp2_st 1 get sv_sp2_st 1
+for k ulong nsp2
+sv_load_sp2_one k base_h
+end
+put sp2_st 0 nsp2
+sp2_sort_chord nsp2
 end
 
 note ======== paged shared-trunk KV cache & branch KV pool
@@ -3887,6 +3936,18 @@ svf_rms_ogf add get sv_st_wo k get sv_st_wn k
 svf_klogit
 end
 
+fn svf_apply_sp2_chord to void
+d = get og 2
+zo = get og 17
+for i ulong d
+put oa add zo i get sv_z i
+end
+r = sp2_chord_apply zo
+for j ulong d
+put sv_z j get oa add zo j
+end
+end
+
 fn svf_head slot ulong to void
 if eq get svs_usekv slot 0
 svf_head_gpu slot
@@ -3896,6 +3957,9 @@ rt = get svs_route slot
 if eq rt 0
 svf_h_get_tr slot sub get svs_ct slot 1
 svf_rms_bgf
+if gt get sp2_st 0 0
+svf_apply_sp2_chord
+end
 svf_klogit
 ret
 end
@@ -5799,12 +5863,21 @@ put sv_st_arg ns i
 put sv_st_skp ns 7
 put sv_cfg 4 add ns 1
 else
+if svpre n svoptsp2
+ns2 = get sv_sp2_st 0
+if or ge ns2 64 le n 4
+exit 2
+end
+put sv_sp2_arg ns2 i
+put sv_sp2_st 0 add ns2 1
+else
 if ne i 5
 exit 2
 end
 mx = oargu 5
 if eq mx 0
 exit 2
+end
 end
 end
 end
@@ -5865,6 +5938,8 @@ put sv_cfg 1 0
 put sv_cfg 2 8
 put sv_cfg 3 SV_NONE
 put sv_cfg 4 0
+put sv_sp2_st 0 0
+put sv_sp2_st 1 0
 mx = svcli sv na
 ockloop 3
 obload 4 get og 0
@@ -5882,7 +5957,8 @@ exit 2
 end
 end
 sv_init_strands
-if and ne get ogpu 0 0 eq get sv_cfg 4 0
+sv_init_sp2
+if and and ne get ogpu 0 0 eq get sv_cfg 4 0 eq get sv_sp2_st 0 0
 ochipup
 end
 svk_init
@@ -5931,7 +6007,7 @@ end
 note serve PORT CK MERGES [MAXCONN] [tplmax=N] [test=1] [slots=N] [ctx=N] [kvcache=N] [kvblks=N] [strand=PATH ...]
 fn cmdserve to void
 na = oargc
-if or lt na 5 gt na 24
+if or lt na 5 gt na 80
 exit 2
 end
 port = oargu 2

@@ -296,6 +296,12 @@ case "$TARGET" in
     post=$src/serve.om
     bin=ollm
     ;;
+  loom)
+    lead=om2
+    pre="$src/net/http.om $src/net/json.om $src/net/jsonw.om"
+    post=$src/serve.om
+    bin=ollm-loom
+    ;;
   gb10)
     lead=om2
     pre="$src/net/http.om $src/net/json.om $src/net/jsonw.om"
@@ -384,6 +390,15 @@ end
 fn cmdspwsamp to void
 exit 2
 end
+fn cmdspchord to void
+exit 2
+end
+fn cmdspdumpz to void
+exit 2
+end
+fn cmdspzero to void
+exit 2
+end
 fn cmdapuweave to void
 exit 2
 end
@@ -411,7 +426,7 @@ EOF
   [ "$TARGET" = gb10 ] || cat "$src/nogpu.om"
   if [ "$TARGET" = macos ]; then
     cat "$src/apu_fabric_macos.om"
-  elif [ "$TARGET" = aarch64 ] || [ "$TARGET" = x86linux ]; then
+  elif [ "$TARGET" = aarch64 ] || [ "$TARGET" = loom ] || [ "$TARGET" = x86linux ]; then
     cat "$src/apu_fabric_linux.om" "$src/apu_fabric_nogpu.om"
   fi
 } > "$om_file"

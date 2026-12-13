@@ -14,6 +14,8 @@ const OSP2_MAXS ulong 2048
 const OSP2_MAXF ulong 640
 const OSP2_MAXD ulong 2048
 const OSP2_CALN ulong 128
+const OSP2_WMAX f64 64.0
+const OSP2_PRBMAG ulong 3549489961169079631
 
 global sp2_sid ulong 2048
 global sp2_fexp ulong 2048
@@ -27,7 +29,13 @@ global sp2_dz f64 2048
 global sp2_rvec f64 2048
 global sp2_hdr ulong 10
 global sp2_caly ulong 128
-global sp2_st ulong 16
+global sp2_st ulong 24
+global sp2_w f64 2048
+global sp2_sha uchar 65536
+global sp2_ord ulong 2048
+global sp2_ri f64 2048
+global sp2_prb ulong 4
+global sp2_cw f64 8
 
 note Deterministic sparse signed hash-orthogonal feature projection phi = ReLU(W_up * z),
 note with bias feature phi[f_exp - 1] = 1.0. Reads z from oa[z_off .. z_off + d).
@@ -1037,6 +1045,746 @@ seed = sp2_init_prompt get og 0
 for step ulong max_tok bound 16384
   seed = sp2_samp_step seed tm top_k
 end
+oputc 10
+oflush
+end
+
+note ======== Deterministic Loom Chord Composition (sp2_chord_apply, spchord, spdumpz, spzero) ========
+
+fn sp2_hex_val c ulong to ulong
+if and ge c 48 le c 57
+  ret sub c 48
+end
+if and ge c 97 le c 102
+  ret add sub c 97 10
+end
+if and ge c 65 le c 70
+  ret add sub c 65 10
+end
+ret 16
+end
+
+fn sp2_parse_w_hex off ulong n ulong to f64
+if ne n 18
+  exit 67
+end
+bits = ulong 0
+for k ulong 16
+  d = sp2_hex_val ulong get oarg add off add 2 k
+  if ge d 16
+    exit 67
+  end
+  bits = or shl bits 4 d
+end
+if eq bits 9223372036854775808
+  bits = ulong 0
+end
+if eq and shr bits 52 2047 2047
+  exit 67
+end
+if ne shr bits 63 0
+  exit 67
+end
+w = bitcast f64 bits
+if gt w OSP2_WMAX
+  exit 67
+end
+ret w
+end
+
+fn sp2_find_dot off ulong n ulong to ulong
+dot = n
+for k ulong n
+  c = ulong get oarg add off k
+  if eq c 46
+    if ne dot n
+      exit 67
+    end
+    dot = k
+  else
+    if or lt c 48 gt c 57
+      exit 67
+    end
+  end
+end
+ret dot
+end
+
+fn sp2_parse_u_slice off ulong n ulong to ulong
+if gt n 9
+  exit 67
+end
+v = ulong 0
+for k ulong n
+  v = add mul v 10 sub ulong get oarg add off k 48
+end
+ret v
+end
+
+fn sp2_parse_frac_slice off ulong n ulong to f64
+lim = n
+if gt lim 12
+  lim = ulong 12
+end
+fp = ulong 0
+fdiv = 1.0f64
+for k ulong lim
+  fp = add mul fp 10 sub ulong get oarg add off k 48
+  fdiv = mul fdiv 10.0f64
+end
+ret div f64 fp fdiv
+end
+
+fn sp2_parse_w_dec off ulong n ulong to f64
+if or eq n 0 gt n 32
+  exit 67
+end
+dot = sp2_find_dot off n
+if and eq dot 0 eq n 1
+  exit 67
+end
+ip = sp2_parse_u_slice off dot
+fr = 0.0f64
+if lt add dot 1 n
+  fr = sp2_parse_frac_slice add off add dot 1 sub n add dot 1
+end
+w = add f64 ip fr
+if or ne w w or lt w 0.0f64 gt w OSP2_WMAX
+  exit 67
+end
+ret w
+end
+
+note Parse explicit non-negative chord weight from oarg[off..off+n); exit 67 on NaN/Inf/neg/invalid.
+fn sp2_parse_w_buf off ulong n ulong to f64
+if eq n 0
+  exit 67
+end
+if ge n 2
+  c0 = ulong get oarg off
+  c1 = ulong get oarg add off 1
+  if and eq c0 48 eq c1 120
+    ret sp2_parse_w_hex off n
+  end
+end
+ret sp2_parse_w_dec off n
+end
+
+fn sp2_parse_w ai ulong to f64
+r = oargr ai
+if or le r 0 gt r 64
+  exit 67
+end
+ret sp2_parse_w_buf 0 ulong r
+end
+
+note Load OLLMSP02 pack into slot s with Merkle rc=61 + base/shape rc=62 + FIPS 180-4 SHA-256.
+fn sp2_load_pack_chord ai ulong s ulong base_h ulong w f64 to void
+sp2_load_pack ai s base_h
+osha_file ai
+so = mul s 32
+for k ulong 32
+  put sp2_sha add so k get osha_d k
+end
+put sp2_w s w
+end
+
+note Canonical strict ordering key: ascending (sid, file_sha256, weight_bits).
+fn sp2_slot_lt a ulong b ulong to bool
+sa = get sp2_sid a
+sb = get sp2_sid b
+if lt sa sb
+  ret true
+end
+if gt sa sb
+  ret false
+end
+oa_s = mul a 32
+ob_s = mul b 32
+for k ulong 32
+  ba = get sp2_sha add oa_s k
+  bb = get sp2_sha add ob_s k
+  if lt ba bb
+    ret true
+  end
+  if gt ba bb
+    ret false
+  end
+end
+ret lt bitcast ulong get sp2_w a bitcast ulong get sp2_w b
+end
+
+fn sp2_sort_chord ns ulong to void
+for i ulong ns
+  put sp2_ord i i
+end
+i = ulong 1
+while lt i ns bound 2048
+  key = get sp2_ord i
+  j = i
+  while gt j 0 bound 2048
+    prev = get sp2_ord sub j 1
+    if not sp2_slot_lt key prev
+      break
+    end
+    put sp2_ord j prev
+    j = sub j 1
+  end
+  put sp2_ord j key
+  i = add i 1
+end
+end
+
+fn sp2_add_ri row ulong d ulong pa f64 to void
+for j ulong d
+  put sp2_ri j add get sp2_ri j mul pa ocsg add row j
+end
+end
+
+note Compute single-strand residual r_i(z) = W_down_i^T * phi_i(z) into sp2_ri[0..d).
+fn sp2_eval_strand_ri z_off ulong si ulong d ulong to void
+for j ulong d
+  put sp2_ri j 0.0f64
+end
+fe = get sp2_fexp si
+wo = get sp2_woff si
+sp2_feat_oa z_off d fe get sp2_sid si
+for a ulong fe
+  pa = get sp2_phi a
+  if gt pa 0.0f64
+    sp2_add_ri add wo mul a d d pa
+  end
+end
+end
+
+fn sp2_acc_chord_ri d ulong wi f64 to void
+for j ulong d
+  rv = get sp2_ri j
+  if ne rv 0.0f64
+    put sp2_dz j add get sp2_dz j mul wi rv
+  end
+end
+end
+
+fn sp2_vec_zn_zero z_off ulong d ulong to f64
+zn2 = 0.0f64
+for j ulong d
+  zv = get oa add z_off j
+  zn2 = add zn2 mul zv zv
+  put sp2_dz j 0.0f64
+end
+ret fsqrt zn2
+end
+
+fn sp2_chord_add_oa z_off ulong d ulong to f64
+dzn2 = 0.0f64
+for j3 ulong d
+  dv = get sp2_dz j3
+  dzn2 = add dzn2 mul dv dv
+  if ne dv 0.0f64
+    idx = add z_off j3
+    put oa idx add get oa idx dv
+  end
+end
+ret fsqrt dzn2
+end
+
+note Deterministic Loom chord composition on oa[z_off..+d):
+note   - Explicit independent weights sp2_w[s] in [0, W_max] (no softmax renormalization)
+note   - Zero-weight skip (w == 0.0 -> zero effect) and zero-residual skip (A (+) 0 == A)
+note   - Canonical ascending (sid, file_sha256) accumulation via sp2_ord[0..ns)
+note   - Computes R(z,w) = ||sum w_i r_i(z)||_2 / (||z||_2 + 1e-12) into sp2_cw[2] and returns it.
+fn sp2_chord_apply z_off ulong to f64
+ns = get sp2_st 0
+d = get og 2
+zn = sp2_vec_zn_zero z_off d
+for k ulong ns
+  si = get sp2_ord k
+  wi = get sp2_w si
+  if gt wi 0.0f64
+    sp2_eval_strand_ri z_off si d
+    sp2_acc_chord_ri d wi
+  end
+end
+dzn = sp2_chord_add_oa z_off d
+ratio = div dzn add zn 1.0e-12f64
+put sp2_cw 0 dzn
+put sp2_cw 1 zn
+put sp2_cw 2 ratio
+ret ratio
+end
+
+fn sp2_pick_probes tt ulong to ulong
+if ge tt 256
+  put sp2_prb 0 15
+  put sp2_prb 1 63
+  put sp2_prb 2 127
+  put sp2_prb 3 255
+  ret 4
+end
+if ge tt 4
+  put sp2_prb 0 div tt 16
+  put sp2_prb 1 div tt 4
+  put sp2_prb 2 div tt 2
+  put sp2_prb 3 sub tt 1
+  ret 4
+end
+put sp2_prb 0 0
+ret 1
+end
+
+fn sp2_fnv_oa h ulong base ulong cnt ulong to ulong
+x = h
+for i ulong cnt
+  x = osp_fnvu x bitcast ulong get oa add base i
+end
+ret x
+end
+
+fn sp2_put_hex2 b ulong to void
+hi = and shr b 4 15
+lo = and b 15
+if lt hi 10
+  oputc add hi 48
+else
+  oputc add hi 87
+end
+if lt lo 10
+  oputc add lo 48
+else
+  oputc add lo 87
+end
+end
+
+fn sp2_put_sha s ulong to void
+so = mul s 32
+for k ulong 32
+  sp2_put_hex2 ulong get sp2_sha add so k
+end
+end
+
+fn sp2_is_probe t ulong np ulong to bool
+for p ulong np
+  if eq get sp2_prb p t
+    ret true
+  end
+end
+ret false
+end
+
+fn sp2_print_probe t ulong yt ulong z_off ulong ratio f64 to void
+d = get og 2
+v = get og 0
+lo = get og 27
+zh = sp2_fnv_oa ulong 14695981039346656037 z_off d
+lh = sp2_fnv_oa ulong 14695981039346656037 lo v
+t1 = sp2_argmax_lo lo v
+oputc 80
+oputc 82
+oputc 79
+oputc 66
+oputc 69
+oputc 32
+oputu t
+oputc 32
+oputu yt
+oputc 32
+oputx zh
+oputc 32
+oputx lh
+oputc 32
+oputu t1
+oputc 32
+oputx bitcast ulong get oa add lo t1
+oputc 32
+oputx bitcast ulong ratio
+oputc 10
+end
+
+fn sp2_chord_tok w ulong t ulong np ulong to f64
+z_off = add get og 17 mul t get og 2
+ratio = sp2_chord_apply z_off
+if gt ratio get sp2_cw 3
+  put sp2_cw 3 ratio
+end
+put sp2_cw 4 add get sp2_cw 4 ratio
+put sp2_st 14 sp2_fnv_oa get sp2_st 14 z_off get og 2
+yt = get oby t
+ce = sp2_ce_oa z_off yt
+put sp2_st 15 sp2_fnv_oa get sp2_st 15 get og 27 get og 0
+if eq w 0
+  if sp2_is_probe t np
+    sp2_print_probe t yt z_off ratio
+  end
+end
+ret ce
+end
+
+fn sp2_chord_win w ulong np ulong to f64
+tt = get og 1
+obrow 0 mul w tt
+bl = ofwd 0
+put sp2_st 13 bitcast ulong add bitcast f64 get sp2_st 13 bl
+wl = 0.0f64
+for t ulong tt
+  wl = add wl sp2_chord_tok w t np
+end
+ret div wl f64 tt
+end
+
+fn sp2_print_chord_hdr ns ulong nact ulong ww ulong base_h ulong to void
+oputc 83
+oputc 80
+oputc 67
+oputc 72
+oputc 79
+oputc 82
+oputc 68
+oputc 32
+oputu ns
+oputc 32
+oputu nact
+oputc 32
+oputu ww
+oputc 32
+oputu mul ww get og 1
+oputc 32
+oputx base_h
+oputc 32
+end
+
+fn sp2_print_chord_vals blo f64 wlo f64 rmean f64 rmax f64 to void
+oputl rmic blo
+oputc 32
+oputl rmic wlo
+oputc 32
+oputl rmic div wlo 0.6931471805599453
+oputc 32
+oputl rmic rmean
+oputc 32
+oputl rmic rmax
+oputc 32
+oputx bitcast ulong rmax
+oputc 32
+oputx get sp2_st 14
+oputc 32
+oputx get sp2_st 15
+oputc 32
+oputx bitcast ulong wlo
+oputc 10
+end
+
+fn sp2_print_strand_row k ulong to void
+si = get sp2_ord k
+oputc 83
+oputc 84
+oputc 82
+oputc 65
+oputc 78
+oputc 68
+oputc 32
+oputu k
+oputc 32
+oputu get sp2_sid si
+oputc 32
+oputu get sp2_fexp si
+oputc 32
+sp2_put_sha si
+oputc 32
+oputx bitcast ulong get sp2_w si
+oputc 32
+if gt get sp2_w si 0.0f64
+  oputc 49
+else
+  oputc 48
+end
+oputc 10
+end
+
+fn sp2_chord_load ns ulong base_h ulong to ulong
+put sp2_st 0 ns
+put sp2_st 1 0
+nact = ulong 0
+for s ulong ns
+  w = sp2_parse_w add 6 mul s 2
+  sp2_load_pack_chord add 5 mul s 2 s base_h w
+  if gt w 0.0f64
+    nact = add nact 1
+  end
+end
+sp2_sort_chord ns
+ret nact
+end
+
+fn sp2_chord_run ww ulong np ulong to f64
+put sp2_st 13 0
+put sp2_st 14 14695981039346656037
+put sp2_st 15 14695981039346656037
+put sp2_cw 3 0.0f64
+put sp2_cw 4 0.0f64
+wov = 0.0f64
+for w2 ulong ww
+  wov = add wov sp2_chord_win w2 np
+end
+ret wov
+end
+
+note spchord BASE.ck EVAL.tok W [S1.sp2 W1 [S2.sp2 W2 ...]]
+fn cmdspchord to void
+na = oargc
+if lt na 5
+  exit 2
+end
+if ne rem sub na 5 2 0
+  exit 2
+end
+ns = div sub na 5 2
+if gt ns OSP2_MAXS
+  exit 2
+end
+ockloop 2
+odopen 3
+ww = oargu 4
+if eq ww 0
+  exit 23
+end
+if gt ww div sub get odn 0 1 get og 1
+  exit 23
+end
+base_h = osp_basehash get og 5 get og 33
+nact = sp2_chord_load ns base_h
+np = sp2_pick_probes get og 1
+wov = sp2_chord_run ww np
+blo = div bitcast f64 get sp2_st 13 f64 ww
+wlo = div wov f64 ww
+rmean = div get sp2_cw 4 f64 mul ww get og 1
+sp2_print_chord_hdr ns nact ww base_h
+sp2_print_chord_vals blo wlo rmean get sp2_cw 3
+for k ulong ns
+  sp2_print_strand_row k
+end
+oflush
+end
+
+note Write n bytes currently in ock[0..n) into open spdumpz file, updating pay_fnv64 (sp2_st[14]) and pos (sp2_st[15]).
+fn sp2_dmp_flush nb ulong to void
+put sp2_st 14 ocfnvk get sp2_st 14 nb
+pos = get sp2_st 15
+ocwput pos nb
+put sp2_st 15 add pos nb
+end
+
+fn sp2_dmp_oa base ulong cnt ulong to void
+for i ulong cnt
+  ocput8 mul i 8 bitcast ulong get oa add base i
+end
+sp2_dmp_flush mul cnt 8
+end
+
+fn sp2_dmp_ri d ulong to void
+for i ulong d
+  ocput8 mul i 8 bitcast ulong get sp2_ri i
+end
+sp2_dmp_flush mul d 8
+end
+
+fn sp2_dmp_sdesc k ulong to void
+si = get sp2_ord k
+ocput8 0 get sp2_sid si
+ocput8 8 get sp2_fexp si
+so = mul si 32
+for j ulong 32
+  put ock add 16 j get sp2_sha add so j
+end
+sp2_dmp_flush 48
+end
+
+fn sp2_dmp_probe_strands z_off ulong ns ulong to void
+d = get og 2
+v = get og 0
+lo = get og 27
+dh = get og 19
+for k ulong ns
+  si = get sp2_ord k
+  sp2_eval_strand_ri z_off si d
+  sp2_dmp_ri d
+  for j ulong d
+    put oa add dh j get sp2_ri j
+  end
+  klogit dh lo v d
+  sp2_dmp_oa lo v
+end
+end
+
+fn sp2_dmp_probe_print p ulong t ulong yt ulong zh ulong lh ulong to void
+oputc 80
+oputc 82
+oputc 79
+oputc 66
+oputc 69
+oputc 32
+oputu p
+oputc 32
+oputu t
+oputc 32
+oputu yt
+oputc 32
+oputx zh
+oputc 32
+oputx lh
+oputc 10
+end
+
+fn sp2_dmp_probe p ulong ns ulong to void
+d = get og 2
+v = get og 0
+lo = get og 27
+t = get sp2_prb p
+yt = get oby t
+z_off = add get og 17 mul t d
+ocput8 0 t
+ocput8 8 yt
+sp2_dmp_flush 16
+sp2_dmp_oa z_off d
+klogit z_off lo v d
+sp2_dmp_oa lo v
+zh = sp2_fnv_oa ulong 14695981039346656037 z_off d
+lh = sp2_fnv_oa ulong 14695981039346656037 lo v
+sp2_dmp_probe_strands z_off ns
+sp2_dmp_probe_print p t yt zh lh
+end
+
+note spdumpz BASE.ck EVAL.tok OUT.bin [S1.sp2 [S2.sp2 ...]]
+fn cmdspdumpz to void
+na = oargc
+if lt na 5
+  exit 2
+end
+ns = sub na 5
+if gt ns OSP2_MAXS
+  exit 2
+end
+ockloop 2
+odopen 3
+if le get odn 0 get og 1
+  exit 20
+end
+base_h = osp_basehash get og 5 get og 33
+put sp2_st 0 ns
+put sp2_st 1 0
+for s ulong ns
+  sp2_load_pack_chord add 5 s s base_h 1.0f64
+end
+sp2_sort_chord ns
+obrow 0 0
+bl = ofwd 0
+np = sp2_pick_probes get og 1
+ocwopen 4
+ocput8 0 OSP2_PRBMAG
+ocput8 8 base_h
+ocput8 16 get og 0
+ocput8 24 get og 2
+ocput8 32 get og 5
+ocput8 40 np
+ocput8 48 ns
+hh = ocfnvk ulong 14695981039346656037 56
+ocput8 56 hh
+ocwput 0 64
+put sp2_st 14 14695981039346656037
+put sp2_st 15 64
+for k ulong ns
+  sp2_dmp_sdesc k
+end
+for p ulong np
+  sp2_dmp_probe p ns
+end
+ocput8 0 get sp2_st 14
+ocwput get sp2_st 15 8
+tot = add get sp2_st 15 8
+ocwend 4
+oputc 83
+oputc 80
+oputc 68
+oputc 85
+oputc 77
+oputc 80
+oputc 90
+oputc 32
+oputx base_h
+oputc 32
+oputu get og 0
+oputc 32
+oputu get og 2
+oputc 32
+oputu get og 5
+oputc 32
+oputu np
+oputc 32
+oputu ns
+oputc 32
+oputu tot
+oputc 32
+oputx get sp2_st 14
+oputc 10
+for k2 ulong ns
+  sp2_print_strand_row k2
+end
+oflush
+end
+
+note spzero BASE.ck OUT.sp2 F_EXP STRAND_ID [QUANT_BITS=4]
+fn cmdspzero to void
+na = oargc
+if and ne na 6 ne na 7
+  exit 2
+end
+ockloop 2
+f_exp = oargu 4
+sid = oargu 5
+qbits = ulong 4
+if eq na 7
+  qbits = oargu 6
+end
+if or lt f_exp 2 gt f_exp OSP2_MAXF
+  exit 2
+end
+if and ne qbits 4 ne qbits 64
+  exit 2
+end
+d = get og 2
+if gt d OSP2_MAXD
+  exit 12
+end
+c_off = mul f_exp d
+tot = add c_off d
+if not ocsgrow tot
+  exit 70
+end
+sp_zero_ocs 0 tot
+put sp2_st 4 0
+put sp2_st 5 c_off
+base_h = osp_basehash get og 5 get og 33
+pbytes = sp2_write_pack 3 base_h f_exp sid qbits
+oputc 83
+oputc 80
+oputc 90
+oputc 69
+oputc 82
+oputc 79
+oputc 32
+oputu get og 5
+oputc 32
+oputu d
+oputc 32
+oputu f_exp
+oputc 32
+oputu sid
+oputc 32
+oputu qbits
+oputc 32
+oputu pbytes
+oputc 32
+oputx base_h
 oputc 10
 oflush
 end
