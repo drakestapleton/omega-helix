@@ -14,6 +14,21 @@ note T + 1 bytes; 21 data over 2^25 bytes or OFFS not exactly 8 B bytes; 22 an O
 note o + T >= N; 23 eval W = 0 or W T + 1 > M; 24 prep story over 999999 bytes; 40 gcheck over
 note tolerance; 41 adamck over tolerance; 42 mathck over tolerance; 70 I/O.
 
+global ogpu ulong 1
+global okvr f64 1048576
+global okvk ulong 4096
+global okvs ulong 3
+global oadh ulong 64
+global oadk ulong 4
+global oada f64 4
+global oadx ulong 2
+global oadhs ulong 4096
+const GCH f64 0.000001
+const GCH2 f64 0.00000025
+const GCFLOOR f64 0.000001
+const GCTOL f64 0.001
+const MCTOL f64 0.000000000000001
+
 fn ocmdw to ulong
 r = oargr 1
 if or le r 0 gt r 8
@@ -243,6 +258,18 @@ ret 0
 end
 if eq w 31645462708056179
 cmdspwsamp
+ret 0
+end
+if eq w 28273320489349235
+cmdspchord
+ret 0
+end
+if eq w 34463562581962867
+cmdspdumpz
+ret 0
+end
+if eq w 122537119477875
+cmdspzero
 ret 0
 end
 if eq w 7311138133506355297
@@ -900,7 +927,6 @@ end
 
 note ogpu[0] = 1 when the per-token forward runs on the chip: gpu/gg.om's gserve and gsample set it
 note before cmdserve or cmdsamp; nogpu.om's ogchip and oglast refuse with exit 2 on the CPU targets.
-global ogpu ulong 1
 
 note after the checkpoint loads: on the chip path, open the chip and upload the parameters once
 note (gpu/gg.om plans one activation block per layer application, so a looped model runs there too).
@@ -933,8 +959,6 @@ note whose f64 bits differ from pass 1's. Before step N/2 of both passes the con
 note (when CT > 5) becomes its successor mod V, so ofwdi must find the changed prefix. Last line
 note `KVCMP N ndiff inc_ns full_ns` (forward and logits time summed over the steps); exit 43 when
 note ndiff > 0.
-global okvr f64 1048576
-global okvk ulong 4096
 fn kvstart to void
 put og 9 0
 ocpush 0
@@ -968,7 +992,6 @@ oflush
 end
 
 note kvcmp totals: okvs[0] pass 1 ns, [1] pass 2 ns, [2] differing logits
-global okvs ulong 3
 fn cmdkvcmp to void
 if ne oargc 6
 exit 2
@@ -1082,11 +1105,6 @@ note norm, FNV-1a 64 over every counted row's exit pass, message norm bits and p
 note and `AH c1 .. cNP` (rows by the passes they ran).
 note oadh: rows by passes; oadk: [0] fnv [1] rows [2] exited early [3] passes summed;
 note oada: [0] min pass-0 delta [1] max [2] message norms summed; oadx: [0] telemetry differences
-global oadh ulong 64
-global oadk ulong 4
-global oada f64 4
-global oadx ulong 2
-global oadhs ulong 4096
 
 fn oadset th ulong gn ulong to void
 onlreset
@@ -1489,12 +1507,7 @@ end
 
 note gcheck constants (derivation and Wolfram queries in docs/omegallm/README.md). GCH2 = GCH/4 is
 note the retry step for an index whose difference at GCH crossed a ReLU kink.
-const GCH f64 0.000001
-const GCH2 f64 0.00000025
-const GCFLOOR f64 0.000001
-const GCTOL f64 0.001
 note mathck: max relative error allowed against the correctly rounded reference
-const MCTOL f64 0.000000000000001
 
 note gcheck CK TRAIN: the hand gradient of the step loss for the batch of the header step is
 note compared with central differences (L(p+h) - L(p-h))/((p+h) - (p-h)) at 4 indices of every
