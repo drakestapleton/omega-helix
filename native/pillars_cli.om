@@ -1,6 +1,382 @@
 note SPDX-License-Identifier: Apache-2.0
-note Unified 8-Pillar Pure-Omega CLI (OMG pack/decode/samp + Arboris 3-layer guide).
+note Unified 8-Pillar Pure-Omega CLI (OMG pack/decode/samp/psamp + OMK O(1) grammar mask + Arboris 3-layer guide).
 note Concatenated after cli.om on hosted targets (gb10, aarch64, macos, x86linux); stubbed on UEFI.
+
+const OMK_MAX_V ulong 1024
+const OMK_EXP_CAP ulong 32768
+note omk_u layout (4096 ulongs):
+note 0..1024 off, 1024..2048 len, 2048..2072 sv_st, 2072..2200 ek, 2200..2328 et, 2328..2456 ea,
+note 2456..2488 bk, 2488..2520 be, 2520..2552 bt, 2552..2584 bs,
+note 2584..2648 ev_ty, 2648..2712 ev_sc, 2712..2776 ev_mut, 2776..2840 ev_arr, 2840..2904 ev_el, 2904..2968 ev_len,
+note 2968..3000 fn_ret, 3000..3032 fn_np, 3032..3064 fn_done, 3064..3096 fn_main,
+note 3096..3288 fn_pt, 3288..3480 fn_pk, 3480..3672 fn_pe, 3672..3680 scratch
+global omk_u ulong 4096
+note omk_b layout (36864 uchars):
+note 0..32768 exp, 32768..33792 first, 33792..34816 ok, 34816..35840 mask, 35840..36096 sv_m0
+global omk_b uchar 36864
+
+text omg_p_psamp "OMGPSAMP "
+text omg_p_omsamp "OMKSAMP "
+text omg_p_ompsamp "OMKPSAMP "
+text omg_p_omkst "OMK_MASK_SELFTEST PASS motifs="
+text omg_p_omkst2 " valid_first="
+text omg_p_omkst3 " exact_valid="
+
+fn omk_snap_save_core to void
+for i ulong 24
+put omk_u add 2048 i get omg_st i
+end
+sp = get omg_st 0
+for j ulong sp bound 128
+put omk_u add 2072 j get omg_ek j
+put omk_u add 2200 j get omg_et j
+put omk_u add 2328 j get omg_ea j
+end
+bp = get omg_st 1
+for k ulong bp bound 32
+put omk_u add 2456 k get omg_bk k
+put omk_u add 2488 k get omg_be k
+put omk_u add 2520 k get omg_bt k
+put omk_u add 2552 k get omg_bs k
+end
+end
+
+fn omk_snap_save_env to void
+nl = get omg_st 2
+for l ulong nl bound 64
+put omk_u add 2584 l get omg_ev_ty l
+put omk_u add 2648 l get omg_ev_sc l
+put omk_u add 2712 l get omg_ev_mut l
+put omk_u add 2776 l get omg_ev_arr l
+put omk_u add 2840 l get omg_ev_el l
+put omk_u add 2904 l get omg_ev_len l
+end
+nf = add get omg_st 3 1
+if gt nf 32
+nf = 32
+end
+for f ulong nf bound 32
+put omk_u add 2968 f get omg_fn_ret f
+put omk_u add 3000 f get omg_fn_np f
+put omk_u add 3032 f get omg_fn_done f
+put omk_u add 3064 f get omg_fn_main f
+end
+nf6 = mul nf 6
+for p ulong nf6 bound 192
+put omk_u add 3096 p get omg_fn_pt p
+put omk_u add 3288 p get omg_fn_pk p
+put omk_u add 3480 p get omg_fn_pe p
+end
+end
+
+fn omk_snap_save to void
+omk_snap_save_core
+omk_snap_save_env
+end
+
+fn omk_snap_load_core to void
+for i ulong 24
+put omg_st i get omk_u add 2048 i
+end
+sp = get omg_st 0
+for j ulong sp bound 128
+put omg_ek j get omk_u add 2072 j
+put omg_et j get omk_u add 2200 j
+put omg_ea j get omk_u add 2328 j
+end
+bp = get omg_st 1
+for k ulong bp bound 32
+put omg_bk k get omk_u add 2456 k
+put omg_be k get omk_u add 2488 k
+put omg_bt k get omk_u add 2520 k
+put omg_bs k get omk_u add 2552 k
+end
+end
+
+fn omk_snap_load_env to void
+nl = get omg_st 2
+for l ulong nl bound 64
+put omg_ev_ty l get omk_u add 2584 l
+put omg_ev_sc l get omk_u add 2648 l
+put omg_ev_mut l get omk_u add 2712 l
+put omg_ev_arr l get omk_u add 2776 l
+put omg_ev_el l get omk_u add 2840 l
+put omg_ev_len l get omk_u add 2904 l
+end
+nf = add get omg_st 3 1
+if gt nf 32
+nf = 32
+end
+for f ulong nf bound 32
+put omg_fn_ret f get omk_u add 2968 f
+put omg_fn_np f get omk_u add 3000 f
+put omg_fn_done f get omk_u add 3032 f
+put omg_fn_main f get omk_u add 3064 f
+end
+nf6 = mul nf 6
+for p ulong nf6 bound 192
+put omg_fn_pt p get omk_u add 3096 p
+put omg_fn_pk p get omk_u add 3288 p
+put omg_fn_pe p get omk_u add 3480 p
+end
+end
+
+fn omk_snap_load to void
+omk_snap_load_core
+omk_snap_load_env
+end
+
+fn omk_build_one tk ulong cur ulong to ulong
+put omk_b add 33792 tk uchar 0
+put omk_u add 1024 tk 0
+obtcap tk
+ml = get obon 0
+if or eq ml 0 gt ml 64
+ret cur
+end
+if gt add cur ml OMK_EXP_CAP
+ret cur
+end
+for j ulong ml bound 64
+if eq ulong get obo j 0
+ret cur
+end
+end
+put omk_u tk cur
+put omk_u add 1024 tk ml
+put omk_b add 32768 tk get obo 0
+for j2 ulong ml bound 64
+put omk_b add cur j2 get obo j2
+end
+put omk_b add 33792 tk uchar 1
+put omk_u 3672 add get omk_u 3672 1
+ret add cur ml
+end
+
+fn omk_build_table v ulong to ulong
+if gt v OMK_MAX_V
+exit 2
+end
+put omk_u 3672 0
+for c ulong 256
+put omk_u c 0
+put omk_u add 1024 c 1
+put omk_b add 32768 c uchar c
+put omk_b add 33792 c uchar 1
+end
+put omk_b 33792 uchar 0
+cur = ulong 0
+for t ulong sub v 256 bound 768
+cur = omk_build_one add 256 t cur
+end
+ret get omk_u 3672
+end
+
+fn omk_test_motif tk ulong left ulong to ulong
+omk_snap_load
+off = get omk_u tk
+ml = get omk_u add 1024 tk
+for j ulong ml bound 64
+b = ulong get omk_b add off j
+if gt j 0
+if and eq get omg_st 0 0 eq get omg_st 1 0
+ret 0
+end
+omg_valid_mask sub left j
+if eq get omg_mask b 0
+ret 0
+end
+end
+if ne omg_step b 0
+ret 0
+end
+end
+ret 1
+end
+
+fn omk_compute_mask left ulong v ulong to ulong
+omg_valid_mask left
+for c ulong 256
+m = get omg_mask c
+put omk_b add 34816 c m
+put omk_b add 35840 c m
+end
+omk_snap_save
+nvalid = ulong 0
+for t ulong sub v 256 bound 768
+tk = add 256 t
+put omk_b add 34816 tk uchar 0
+if eq get omk_b add 33792 tk 0
+continue
+end
+if gt get omk_u add 1024 tk left
+continue
+end
+f0 = ulong get omk_b add 32768 tk
+if eq get omk_b add 35840 f0 0
+continue
+end
+if eq omk_test_motif tk left 1
+put omk_b add 34816 tk uchar 1
+nvalid = add nvalid 1
+end
+end
+omk_snap_load
+for c2 ulong 256
+put omg_mask c2 get omk_b add 35840 c2
+end
+ret nvalid
+end
+
+fn omk_pick_best off ulong v ulong to ulong
+best = OMG_EOF
+bv = bitcast f64 ulong 18442240474082181120
+for c ulong v bound 1024
+if eq get omk_b add 34816 c 1
+v1 = get oa add off c
+if or eq best OMG_EOF gt v1 bv
+bv = v1
+best = c
+end
+end
+end
+ret best
+end
+
+fn omk_soft_scale off ulong v ulong tau f64 to f64
+m = bitcast f64 ulong 18442240474082181120
+for c2 ulong v bound 1024
+if eq get omk_b add 34816 c2 1
+x = div get oa add off c2 tau
+put oa add off c2 x
+m = fmax m x
+end
+end
+ret m
+end
+
+fn omk_soft_sum off ulong v ulong m f64 to f64
+sm = 0.0f64
+for c3 ulong v bound 1024
+if eq get omk_b add 34816 c3 1
+e = fexp sub get oa add off c3 m
+put oa add off c3 e
+sm = add sm e
+else
+put oa add off c3 0.0f64
+end
+end
+ret sm
+end
+
+fn omk_soft_draw off ulong v ulong u f64 to ulong
+acc = 0.0f64
+la = OMG_EOF
+for k ulong v bound 1024
+if eq get omk_b add 34816 k 1
+pk = get oa add off k
+acc = add acc pk
+if lt u acc
+ret k
+end
+if gt pk 0.0f64
+la = k
+end
+end
+end
+ret la
+end
+
+fn omk_pick_soft off ulong v ulong st ulong tm ulong to ulong
+tau = div f64 tm 1000.0
+m = omk_soft_scale off v tau
+sm = omk_soft_sum off v m
+if le sm 0.0f64
+ret OMG_EOF
+end
+u = mul mul f64 shr smx st 11 1.1102230246251565e-16 sm
+ret omk_soft_draw off v u
+end
+
+fn omk_pick_neural st ulong tm ulong v ulong to ulong
+off = get og 27
+best = omk_pick_best off v
+if or eq best OMG_EOF eq tm 0
+ret best
+end
+r = omk_pick_soft off v st tm
+if eq r OMG_EOF
+ret best
+end
+ret r
+end
+
+fn omk_emit_tok tk ulong to ulong
+if lt tk 256
+omg_emit tk
+if ne omg_step tk 0
+exit 32
+end
+ret 1
+end
+off = get omk_u tk
+ml = get omk_u add 1024 tk
+for j ulong ml bound 64
+b = ulong get omk_b add off j
+omg_emit b
+if ne omg_step b 0
+exit 32
+end
+end
+ret ml
+end
+
+fn omk_gen_loop st ulong budget ulong tm ulong v ulong to ulong
+used = ulong 0
+steps = ulong 0
+s = st
+while lt used budget bound 512
+if and eq get omg_st 0 0 eq get omg_st 1 0
+break
+end
+nv = omk_compute_mask sub budget used v
+olastf
+tok = omk_pick_neural s tm v
+if ne tm 0
+s = add s 11400714819323198485
+end
+if eq tok OMG_EOF
+break
+end
+used = add used omk_emit_tok tok
+steps = add steps 1
+ocpush tok
+end
+ret steps
+end
+
+fn omg_gen_loop st ulong budget ulong tm ulong to void
+s = st
+for step ulong budget bound 512
+if and eq get omg_st 0 0 eq get omg_st 1 0
+break
+end
+omg_valid_mask sub budget step
+olastf
+tok = omg_pick_neural s tm
+if ne tm 0
+s = add s 11400714819323198485
+end
+if eq tok OMG_EOF
+break
+end
+omg_emit tok
+if ne omg_step tok 0
+exit 32
+end
+ocpush tok
+end
+end
 
 fn omg_pick_neural st ulong tm ulong to ulong
 off = get og 27
@@ -188,6 +564,180 @@ oputc 10
 oflush
 end
 
+fn omg_psamp_cli to void
+if ne oargc 9
+exit 2
+end
+ockloop 3
+if ne get og 0 256
+exit 2
+end
+st = oargu 4
+budget = oargu 5
+tm = oargu 6
+if or eq budget 0 gt budget 512
+exit 2
+end
+pn = odread 7
+if or eq pn 0 gt pn 4000
+exit 2
+end
+ochipup
+omg_init_gen
+put omg_st 11 16
+put omg_ntok 0 0
+put og 9 0
+ocpush 0
+for pi ulong pn bound 4000
+pb = ulong get od0 pi
+omg_emit pb
+if ne omg_step pb 0
+exit 32
+end
+ocpush pb
+end
+omg_gen_loop st budget tm
+nd = omg_write_dec 8
+sid = omg_semantic_id
+omg_put_str omg_p_psamp
+oputu get omg_ntok 0
+oputc 32
+oputu nd
+oputc 32
+oputx sid
+oputc 10
+oflush
+end
+
+fn omk_samp_cli to void
+if ne oargc 9
+exit 2
+end
+ockloop 3
+v = get og 0
+if or le v 256 gt v OMK_MAX_V
+exit 2
+end
+obload 4 v
+nm = omk_build_table v
+st = oargu 5
+budget = oargu 6
+tm = oargu 7
+if or eq budget 0 gt budget 512
+exit 2
+end
+ochipup
+omg_init_gen
+put omg_st 11 16
+put omg_ntok 0 0
+put og 9 0
+ocpush 0
+steps = omk_gen_loop st budget tm v
+nd = omg_write_dec 8
+sid = omg_semantic_id
+omg_put_str omg_p_omsamp
+oputu steps
+oputc 32
+oputu get omg_ntok 0
+oputc 32
+oputu nd
+oputc 32
+oputx sid
+oputc 10
+oflush
+end
+
+fn omk_push_prefix pn ulong to void
+for pi ulong pn bound 4000
+pb = ulong get od0 pi
+put oarg pi uchar pb
+omg_emit pb
+if ne omg_step pb 0
+exit 32
+end
+end
+pm = obpenc pn
+for mi ulong pm bound 4096
+ocpush get obtk mi
+end
+end
+
+fn omk_psamp_cli to void
+if ne oargc 10
+exit 2
+end
+ockloop 3
+v = get og 0
+if or le v 256 gt v OMK_MAX_V
+exit 2
+end
+obload 4 v
+nm = omk_build_table v
+st = oargu 5
+budget = oargu 6
+tm = oargu 7
+if or eq budget 0 gt budget 512
+exit 2
+end
+pn = odread 8
+if or eq pn 0 gt pn 4000
+exit 2
+end
+ochipup
+omg_init_gen
+put omg_st 11 16
+put omg_ntok 0 0
+put og 9 0
+ocpush 0
+omk_push_prefix pn
+steps = omk_gen_loop st budget tm v
+nd = omg_write_dec 9
+sid = omg_semantic_id
+omg_put_str omg_p_ompsamp
+oputu steps
+oputc 32
+oputu get omg_ntok 0
+oputc 32
+oputu nd
+oputc 32
+oputx sid
+oputc 10
+oflush
+end
+
+fn omk_selftest_cli to void
+if ne oargc 4
+exit 2
+end
+obload 3 OMK_MAX_V
+nm = omk_build_table OMK_MAX_V
+omg_init_gen
+put omg_st 11 16
+nv0 = omk_compute_mask 160 OMK_MAX_V
+vf = ulong 0
+for t ulong sub OMK_MAX_V 256 bound 768
+tk = add 256 t
+if eq get omk_b add 33792 tk 1
+fb = ulong get omk_b add 32768 tk
+if eq get omg_mask fb 1
+vf = add vf 1
+end
+end
+end
+if ne omg_step OMG_BEGIN 0
+exit 32
+end
+nv1 = omk_compute_mask 159 OMK_MAX_V
+omg_put_str omg_p_omkst
+oputu nm
+omg_put_str omg_p_omkst2
+oputu vf
+omg_put_str omg_p_omkst3
+oputu nv1
+oputc 10
+oflush
+end
+
 fn cmdomg_cli to void
 if lt oargc 3
 cmdomg
@@ -197,6 +747,12 @@ r = oargr 2
 if eq r 8
 if and eq get oarg 0 115 eq get oarg 1 101
 cmdomg
+ret
+end
+end
+if eq r 11
+if and eq get oarg 0 111 eq get oarg 1 109
+omk_selftest_cli
 ret
 end
 end
@@ -210,6 +766,18 @@ ret
 end
 if and eq r 4 and eq get oarg 0 115 eq get oarg 1 97
 omg_samp_cli
+ret
+end
+if and eq r 5 and eq get oarg 0 112 eq get oarg 1 115
+omg_psamp_cli
+ret
+end
+if and eq r 6 and eq get oarg 0 111 eq get oarg 1 109
+omk_samp_cli
+ret
+end
+if and eq r 7 and eq get oarg 0 111 eq get oarg 1 109
+omk_psamp_cli
 ret
 end
 exit 2
