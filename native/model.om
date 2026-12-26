@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note omegallm model.om (aien-train#52): geometry, forward pass and hand-derived backward pass
 note (CONTRACT sections 1-3, CONTRACT-V1 section 1). Needs math.om and data.om before it.
 note

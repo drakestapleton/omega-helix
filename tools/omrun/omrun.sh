@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 # omrun.sh -- Disposable, Instant Software Runner wired through the Omega Refinery.
 # Pipeline:
 #   1. Refinery Atlas Lookup (OMK01 + OMKP Gate 62/63 O(1) ingress firewall)

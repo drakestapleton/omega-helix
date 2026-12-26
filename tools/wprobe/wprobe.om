@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note wprobe.om (DRA-187): CPU probes and greedy decoding with a reused prefix for the OLLM
 note checkpoint. tools/omegallm/wdrive/wbuild.om appends it to ollm.om with that unit's main renamed.
 note Hook groups may also come from a file: a last argument @PATH (see wzhread).

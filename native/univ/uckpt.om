@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note native/univ/uckpt.om: Streaming OLLMCK04 / OLLMGR04 checkpoint & gradient I/O.
 note 208-byte header, FNV-1a 64 integrity, atomic PATH.tmp + fsync + rename, ZERO size cap.
 note Magic LE u64 (Wolfram): OLLMCK04 = 3760588441286102095, OLLMGR04 = 3760596155047365711.

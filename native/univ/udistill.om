@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note native/univ/udistill.om: Pure seeded-OM-2 Sparse Top-K Knowledge Distillation (OLLMDK01).
 note Supports: dkemit (teacher sparse top-K emitter), dtrain (hybrid CE+KL optimizer),
 note dcheck (central finite-difference verifier for hybrid CE+KL gradient).

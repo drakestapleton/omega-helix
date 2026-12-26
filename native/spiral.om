@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note omegallm spiral.om: Spiral-2048 Pure-Omega Razor MoE engine.
 note Implements:
 note   1. OLLMSP02 Merkle-signed razor-strand format (exact f64 and W4 4-bit block-32, rc=61 on 1-bit tamper)

@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note native/gpu/bf_dna.om: GB10 SM121 GPU backend for ollm-dna (TARGET=dna-gb10).
 note Zero CUDA/libc; implements dn_be_* over gk.om / bf_kernels.om / batch.om.
 

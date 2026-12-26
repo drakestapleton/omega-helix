@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note omegallm sp_solve.om (Pillar 7): Closed-form f64 specialist solver replacing iterative backprop.
 note Reads OLLMFH01 (fcache / fcachem) cached frozen-trunk hidden states H and target tokens y,
 note solves Ridge regression (Primal Cholesky LL^T for D <= N, Dual Woodbury for N < D),

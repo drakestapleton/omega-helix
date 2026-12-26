@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note wgate.om (DRA-187, lane wsp): the round40 retention gate runner in seeded Omega. It replaces the
 note Python glue evidence/OMEGALLM/wsp-dra187-20261107/gates.py, which imported round41 lib.py,
 note repair.py, checker.py and check_behavior.py. Composed after wbuild.om (its main renamed wbmain):

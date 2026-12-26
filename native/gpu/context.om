@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note Native continuation of canonical nvrm/nvrm.c, source349913f1, NVIDIA ABI580.173.02.
 note One explicitly owned context, bounded buffers, channel, submission and completion.
 text nvctl "/dev/nvidiactl"

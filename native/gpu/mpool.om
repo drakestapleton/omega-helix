@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note native/gpu/mpool.om: static bank-B stub for macos-metal (@ng a64 macho).
 note Keeps total static globals well under the Mach-O 1 GiB limit while models up to
 note the metal_io.om cold-store cap (P <= 8388608, 3*P <= OCSN) run natively in Bank A.

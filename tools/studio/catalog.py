@@ -140,10 +140,10 @@ def starter_presets(root: Path | str | None = None) -> list[dict[str, Any]]:
         {
             "id": "omega-starter",
             "name": "Omega Helix Starter Corpus",
-            "description": "Local repo README.md, docs/*.md, and native/*.om packaged as a verified Apache-2.0 OpenWALDO export.",
+            "description": "Local repo README.md, docs/*.md, and native/*.om packaged as a verified MIT OpenWALDO export.",
             "files_count": len(starter_files),
             "bytes": _size(starter_files),
-            "license": "Apache-2.0",
+            "license": "MIT",
         },
         {
             "id": "omega-docs",
@@ -151,7 +151,7 @@ def starter_presets(root: Path | str | None = None) -> list[dict[str, Any]]:
             "description": "Repository README.md and docs/*.md technical specifications.",
             "files_count": len(docs_files),
             "bytes": _size(docs_files),
-            "license": "Apache-2.0",
+            "license": "MIT",
         },
         {
             "id": "omega-native",
@@ -159,7 +159,7 @@ def starter_presets(root: Path | str | None = None) -> list[dict[str, Any]]:
             "description": "Pure seeded OM-2 sources from native/*.om and native/univ/*.om (great for code specialist strands).",
             "files_count": len(code_files),
             "bytes": _size(code_files),
-            "license": "Apache-2.0",
+            "license": "MIT",
         },
         *[
             {
@@ -614,7 +614,7 @@ def inspect_dataset(
                 "total_files": len(collected),
                 "total_bytes": total_bytes,
                 "total_docs": len(collected),
-                "licenses": ["Apache-2.0"],
+                "licenses": ["MIT"],
                 "sample_files": [{"path": rel, "bytes": p.stat().st_size} for p, rel in collected[:12]],
                 "export_verified": True,
             }

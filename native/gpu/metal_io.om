@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note native/gpu/metal_io.om: Pure-Omega macOS ARM64 Mach-O platform unit for @ng a64 macho.
 note Implements all ollm platform hooks (oargc, oargr, onsnow, oflush, ocwopen/put/end,
 note ofsz, ocsinit/grow/g/p, ogradw, odread, owflush/open/close, ooffrd, oprd, obmsave, main)

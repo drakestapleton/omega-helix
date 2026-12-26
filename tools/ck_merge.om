@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note SPDX-License-Identifier: MIT
 note ck_merge.om -- 100% Pure Seeded OM-2 Streaming OLLMCK03 Checkpoint Merger & Task-Vector Grafter
 note Usage:
 note   2-way LERP:  ck_merge CK_B CK_A OUT_CK ALPHA_MILLI

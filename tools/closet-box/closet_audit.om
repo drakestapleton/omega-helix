@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/closet-box/closet_audit.om -- 100% Pure Seeded-OM-2 "$0/Month Closet Box" Sovereignty Auditor.
 note Zero C, zero libc, zero Python, zero Docker, zero AWS, zero Cloudflare.
 note

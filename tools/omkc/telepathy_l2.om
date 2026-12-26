@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omkc/telepathy_l2.om -- 100% Pure Seeded-OM-2 Layer-2 (EtherType 0x88B5) Zero-Header Telepathy Fabric.
 note Zero IP, zero UDP, zero TCP, zero Linux RDMA/rxe, zero C, zero libc.
 note Wire layout is byte-identical to bare-metal Aienux SPARK.EFI Realtek 8127 MMIO TX/RX frames:

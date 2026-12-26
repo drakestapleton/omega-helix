@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note omegallm lpool.om: dynamic om2 bank-B pools for hosted targets (gb10, aarch64, macos, x86linux).
 note Grows on demand via `enlarge` up to 500M+ parameters (e.g. Spiral-2048 D<=2048, L_phys=8 x NP=4 = 32L).
 const OWWN ulong 500000000

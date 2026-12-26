@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omkc/omz_unfold.om -- D3: OMZ01 Variational Symplectic / Noether Generator (Pure OM-2).
 note 64 variational generator tokens (960..1023) unfolding 9-token Hamiltonian specs into .omk
 note via 1-pass reverse AD, verifying exact Jacobian det = 1, 100% Noether angular-momentum

@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note OLLMWP01 checked checkpoint patches. All product operations are Omega.
 note See WSP-PATCH.md for byte layout and refusal codes. Maps are private, never shared writes.
 note Wolfram FromDigits[Reverse[ToCharacterCode["OLLMWP01"]],256] -> 3544421242629803087.

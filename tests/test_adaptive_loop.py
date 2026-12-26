@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 """Adaptive looped core: per-token exit and inter-pass messages (docs/LOOP.md).
 
 Checks, on the CPU binary of this machine (TARGET=macos on Apple Silicon, TARGET=aarch64 on Linux):

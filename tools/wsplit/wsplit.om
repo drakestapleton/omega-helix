@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note Built after omega-mv e5b32567 om/sha256/sha256-om2.om by tools/omegallm/wdrive/wbuild (README.md).
 note Reproduces make_splits.py and make_d.py using CPython 3.12.3 random algorithms.
 note MT19937 attribution and license are in README.md. All source inputs are read-only.

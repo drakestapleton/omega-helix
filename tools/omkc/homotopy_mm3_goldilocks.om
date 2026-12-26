@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omkc/homotopy_mm3_goldilocks.om -- PR #63: Non-Commutative 3x3 Goldilocks Matrix Rank-23
 note Subspace Hunter + Pair-Motif CSE Superoptimizer + 3-Gate vmask=7 Rung-4 Promoter (Slots 782 & 783).
 note   1. Starts from ablated U + all-zero W[9x23]; solves exact 23x23 Goldilocks F_p normal equations

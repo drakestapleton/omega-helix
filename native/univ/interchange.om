@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note native/univ/interchange.om: Pure-Omega Universal Weight Interchange (ollm-interchange), Phase 3.
 note Built by `TARGET=interchange sh scripts/build.sh` after net/json.om, net/jsonw.om, univ/umath.om,
 note univ/uarena.om and univ/uckpt.om. No float library, no C, no Python: every byte is read and written here.

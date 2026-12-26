@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note omegallm cli.om (aien-train#52): the ollm commands (CONTRACT section 7). The platform unit
 note (lio.om or eio.om) follows it and holds main.
 note Command words are matched as little-endian u64 packings of their bytes (Wolfram

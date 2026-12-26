@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note native/univ/umodel.om: Universal Transformer analytic forward, analytic backward, KV-cached
 note incremental decode. Clean un-nested dynamic-global loads/stores for omc register budget.
 

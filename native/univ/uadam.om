@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note native/univ/uadam.om: Universal deterministic init, Adam / AdamW (decoupled weight decay
 note skipping 1D norm gains), linear or cosine LR schedule with warmup.
 

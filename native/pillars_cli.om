@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note Unified 8-Pillar Pure-Omega CLI (OMG pack/decode/samp/psamp + OMK O(1) grammar mask + Arboris 3-layer guide).
 note Concatenated after cli.om on hosted targets (gb10, aarch64, macos, x86linux); stubbed on UEFI.
 

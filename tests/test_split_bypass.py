@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 """Comprehensive verification & f64 oracle suite for Pillar 3 (native/gpu/ring.om)
 and Pillar 5 (native/arboris.om).
 

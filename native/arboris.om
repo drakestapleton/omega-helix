@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note native/arboris.om: Pillar 5 - Arboris 1 us Associative CPU Bypass + Warp-Compacted Early Exit Gating
 note + OMG Native Semantic-Graph Recall, 3-Layer Guided Decoding & Hippocampus->Cortex Sleep Export.
 note Pure seeded OM-2 library unit (compose under `om2` or `target a64macos\nom2`).

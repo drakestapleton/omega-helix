@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note tasks.om: the tasks of the Omega coding benchmark (bench.om reads this file; it is also Omega
 note source, so every reference is compiled). One behaviour per task: `bench check` fails when two
 note tasks of a shape agree on every shared input. Frozen: a change here changes expect.txt, and a

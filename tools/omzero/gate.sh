@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 # tools/omzero/gate.sh -- Protocol Omega-Zero Full E1–E5 Verification Gate (macOS ARM64, DGX Spark, Raspberry Pi 5).
 set -eu
 

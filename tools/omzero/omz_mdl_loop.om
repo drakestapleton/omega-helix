@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omzero/omz_mdl_loop.om -- Protocol Omega-Zero Epoch E5: Zero-Bit Attractor & Self-Collapsing MDL Reactor.
 note Pure seeded OM-2 (zero C, zero Python, zero libc). Portable across macOS ARM64 & Linux AArch64.
 note

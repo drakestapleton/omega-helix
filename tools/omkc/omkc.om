@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note omkc.om -- 100% Pure Seeded-OM-2 Self-Bootstrapping OMK01 Motif-DAG Compiler + OMKP Droid Wire Firewall.
 note Zero C, zero Python, zero LLVM, zero external deps.
 note Commands:

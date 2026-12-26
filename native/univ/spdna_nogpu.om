@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note native/univ/spdna_nogpu.om: CPU backend hooks for portable ollm-dna (TARGET=dna).
 note Implements the dn_be_* interface using pure-Omega CPU f64/f32/bf16 compute.
 

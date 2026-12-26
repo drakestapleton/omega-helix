@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note native/rev.om: Pillar 2 - Reversible Residual Transformer Engine (pure OM-2 / OM-1 compatible)
 note Implements RevNet-style transformer layers:
 note   y1 = x1 + F(x2)   where F = Pre-RMSNorm + Causal GQA/MHA (optional RoPE/QKNorm) + Wo

@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note vfio_council.om -- 100% Pure Seeded-OM-2 COUNCIL_VFIO_GEN1 Host/Kernel Spec & Verifier.
 note Fuses:
 note   1. 48-SM VFIO Compute Partitioning (0..15 sci_physics, 16..31 sci_math, 32..47 sci_verify)

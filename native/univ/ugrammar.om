@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note native/univ/ugrammar.om: Pure seeded-OM-2 deterministic finite-state grammar-constrained
 note token masking inside the universal sampler (ollm-univ gsamp).
 note Grammar modes: 1 = RFC-8259 json_obj, 2 = ascii_ident, 3 = csv_num.

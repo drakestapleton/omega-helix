@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note native/omg.om: Canonical Binary OMG Semantic Graph Engine (Pillar 8).
 note Pure seeded-OM-2 implementation:
 note   1. V=256 Canonical OMG Graph Vocabulary (u16 stream) with De Bruijn REF_0..REF_63,

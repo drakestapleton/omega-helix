@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note telepathy.om -- 100% Pure Seeded-OM-2 Silicon-Native Zero-Header Tensor Telepathy Fabric Primitive.
 note Implements:
 note   1. Zero-byte header address-encoded grammar:

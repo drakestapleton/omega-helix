@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note omegallm adam.om (aien-train#52): init, global-norm clip, Adam with bias correction, the LR
 note schedule, gradient blocks (CONTRACT-V1 section 5) and one training step (CONTRACT section 5).
 note Needs math.om, data.om, model.om.

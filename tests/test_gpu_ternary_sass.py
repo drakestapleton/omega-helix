@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 """Oracle and SM121 SASS verification suite for native/gpu/gt.om (Pillar 4 + Pillar 5).
 
 Checks:

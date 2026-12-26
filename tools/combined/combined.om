@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note Linked with the existing benchmark path, process, and execpure grading primitives.
 text formal "om_formalize"
 text sk "om_sketch"

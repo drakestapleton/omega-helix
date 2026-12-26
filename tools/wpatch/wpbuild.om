@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note wpbuild: the Omega build driver for ollm, wpatch and its test driver wpcheck. CPU only.
 note Usage: wpbuild REPO OUT OMC OMEGA_MV CORE (all five required; CORE is a taskset core number).
 note Steps, in order (any failure prints one WPBUILD FAIL line and exits nonzero):

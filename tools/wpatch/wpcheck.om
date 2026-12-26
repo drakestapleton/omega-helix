@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note wpcheck: the Omega test driver for wpatch (replaces check.py). CPU only. Built by wpbuild as
 note wpcheck-all.om = om2, the vendored SHA-256 layout and functions, this file.
 note Usage: wpcheck small BUILD WORK ORACLE      own-model fixtures made here with BUILD/ollm

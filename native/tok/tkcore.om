@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note omegallm tok/tkcore.om: core of the own byte-level BPE tokenizer, format OLLMTOK1 (spec:
 note tests/omegallm/tok/FORMAT.md). No host words and about 1.7 MiB of globals, so a model unit
 note can concatenate it beside bpe.om: the caller fills tkw (text) or tkmf (merges file) and calls

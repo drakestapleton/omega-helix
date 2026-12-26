@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+note SPDX-License-Identifier: MIT
 note Compose context.om, vector.om, launch.om, batch.om. No alternate driver or queue.
 note Bodies are produced by gbbody, or an equivalent INLINE/DMA body WITHOUT gbtail.
 note Every body has a WFI release and full shader invalidation before the next body.

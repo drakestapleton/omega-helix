@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 """Pillar 6 Verification: Live Self-Evolving SM121 SASS JIT (native/gpu/ejit.om).
 
 Verifies:

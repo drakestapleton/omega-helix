@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omkc/trickster_cegis.om -- Pillar 3: Adversarial Differential Extraction (Pure Seeded OM-2).
 note Counterexample-Guided Inductive Synthesis (CEGIS) between:
 note   - 3.6 KB local .sp2 droid (handles solved frontier locally, zero teacher cost)

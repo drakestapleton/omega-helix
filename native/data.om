@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note omegallm data.om (aien-train#52): argument paths, whole-file data reads, prep (CONTRACT
 note section 4), the splitmix64 batch rule and the add-one byte baselines. Needs math.om before it.
 note A data file lives in two byte pools (od0 then od1), 2^25 bytes in all; a byte is read by odb.

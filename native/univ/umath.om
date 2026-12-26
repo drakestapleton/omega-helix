@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note native/univ/umath.om: First-party f64 exp, log, sin, cos, silu, gelu, IEEE-754 bf16/f16/f32
 note converters, splitmix64, FNV-1a 64, and buffered stdout for Omega Helix Universal (OLLMCK04).
 note All math constants verified via WolframLanguageEvaluator (2026-11-25).

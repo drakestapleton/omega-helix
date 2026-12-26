@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omh/omh_resonance.om -- D4: OMH01 Spectral Boundary Computing (Pure Seeded OM-2).
 note Goldilocks p = 2^64 - 2^32 + 1 quadratic extension F_{p^2} = F_p[u]/(u^2 - 7):
 note   1. 16-byte holographic DAG witnesses (< 100 ns identity check, <= 2^-110 collision bound)

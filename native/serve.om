@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note omegallm serve.om (aien-train DRA-119 + Workstream 3 scaling):
 note `ollm serve PORT CK MERGES [MAXCONN] [tplmax=N] [test=1] [slots=N] [ctx=N] [kvcache=N] [kvblks=N] [strand=PATH ...]`
 note Production OpenAI-compatible HTTP/1.1 server on 127.0.0.1:PORT with:

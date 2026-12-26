@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omkc/omkc_fp8_stencils.om -- Fused Rung-4 Goldilocks F_{p^4} (7-mul) & F_{p^8} (15-mul)
 note Direct AArch64 (MUL + UMULH) & SM121 SASS Stencil Compiler + Built-in ARMv8-A Verifier (Pure OM-2).
 note Extends omkc_direct.om slots 768..771 with slots 772..777:

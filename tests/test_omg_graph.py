@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 """tests/test_omg_graph.py: Referee & A/B verification suite for native/omg.om (Pillar 8).
 
 Verifies:

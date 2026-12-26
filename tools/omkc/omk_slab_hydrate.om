@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note omk_slab_hydrate.om -- Pure Seeded-OM-2 Boot-Persistent /dev/shm Slab Hydrator.
 note Zero C, zero Python. Streams verified NVMe slabs into /dev/shm with FNV-1a 64-bit integrity check.
 note Usage:

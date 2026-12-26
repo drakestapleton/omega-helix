@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note aien_m16: Pure seeded Omega M16 hardware gate over /dev/aien-gpu (ZERO C, ZERO nvidia.ko, ZERO CUDA).
 note Verifies:
 note   1. AGPU_INFO (abi=1, state=4 RM_READY, GB20B BOOT_0=0x1bb000a1, BOOT_42=0x1bba1000)

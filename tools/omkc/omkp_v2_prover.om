@@ -1,6 +1,6 @@
 target a64linux
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omkc/omkp_v2_prover.om -- v0.4.2 Spark Cortex-X925 OMKP v2 (flags=0x05) 128-Bit F_{p^8} STARK Prover.
 note Emits a self-verifying 100,381-byte OMKP v2 packet (ZERO raw trace_c transmitted!):
 note   - 24B OMKP header (flags=0x05, basis_hash=0x949e18774e11f38e) + 5B packed 10-bit Rung-4 tokens

@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omzero/omz_rans.om -- Protocol Omega-Zero Epoch E3: Gate-64 Masked 32-Bit Integer rANS.
 note Pure seeded OM-2 (zero C, zero Python, zero libc). Portable across macOS ARM64 & Linux AArch64.
 note

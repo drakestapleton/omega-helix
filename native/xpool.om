@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note omegallm xpool.om: static bank-B pools for target x86linux (which does not support dynamic
 note `global ... *` enlarge pools). Sizes at the CONTRACT-V3 maxima (V 4096, T 256, D 384, H 16,
 note F 1536, L 16):

@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note native/univ/ucli.om: Universal Omega Helix CLI (ollm-univ) supporting arbitrary architectures
 note and zero static caps: init, info, grad, train, eval, sample, gcheck, kvcmp, tune.
 

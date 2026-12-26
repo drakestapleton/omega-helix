@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note native/apu_fabric_nogpu.om: CPU producer backend for Linux multi-core apuweave (aarch64 & x86linux).
 
 fn apu_be_open to ulong

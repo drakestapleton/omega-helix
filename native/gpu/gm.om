@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note gm.om: Pillar 1 Persistent sm_121 Megakernel (zero per-layer kernel launches,
 note L2-resident weights <= 8 MB, +16 B bank-padded SMEM / register activation residency,
 note bounded while step < N outer loop, MEMBAR.SC.SYS before tail/ring stores,

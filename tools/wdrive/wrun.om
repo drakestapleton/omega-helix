@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note wrun.om (DRA-187, lane wsp): arm runner. Composed after wbuild.om (its main renamed wbmain):
 note   OMC=omc wbuild OUT/wrun tools/omegallm/wdrive/wbuild.om@wbmain tools/omegallm/wdrive/wrun.om
 note Usage: wrun ARMS OUTDIR

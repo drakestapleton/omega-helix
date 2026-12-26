@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note native/apu_fabric_linux.om: True 20-Core Grace ARMv9 + 48-SM Blackwell Simultaneous Co-Execution Fabric.
 note
 note Architecture:

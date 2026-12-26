@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 # closet-box.sh -- "$0/Month Closet Box" Unified 3-Pillar Sovereign Appliance Status & Verifier.
 # Verifies Pi 5 pure-OM-2 edge + DGX Spark GB10 VFIO/AI + Apple Silicon omrun disposable software.
 set -eu

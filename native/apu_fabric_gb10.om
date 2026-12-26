@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note native/apu_fabric_gb10.om: Blackwell 48-SM121 Producer Backend for Full-APU Co-Execution (gb10 target).
 note Concatenated AFTER native/gpu/*.om on TARGET=gb10 (ZERO edits to native/gpu/{gk,gr,gb,gg,gt}.om!).
 

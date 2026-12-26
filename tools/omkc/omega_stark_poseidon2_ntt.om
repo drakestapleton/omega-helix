@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omkc/omega_stark_poseidon2_ntt.om -- Horizon 1: Zero-Driver Tensor Core ZK-STARK Prover Core (Pure OM-2).
 note Unites all 3 pieces of a Goldilocks STARK prover in a single sub-100 KB pure-OM-2 binary:
 note   1. Poseidon2 Goldilocks Sponge (t=8, x^7 S-box, external 4x4 circulant MDS [2,3,1,1; 1,2,3,1; 1,1,2,3; 3,1,1,2]

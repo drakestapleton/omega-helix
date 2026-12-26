@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note omk_vault_filter.om -- Pure Seeded-OM-2 OMK01 Vault Stream Filter & /dev/shm Slab Packer.
 note Zero C, zero Python, zero external deps.
 note Modeled on omkc.om with stk=16384 (bound 16384) so large shards never trip exit 104.

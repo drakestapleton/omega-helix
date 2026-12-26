@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note omegallm spec.om: Frozen-Core Specialist Training (trainf), Test-Time Fast-Weights
 note (ttteval, tttsamp), and Layer-Contrastive Decoding (dolaeval). Pure seeded Omega.
 

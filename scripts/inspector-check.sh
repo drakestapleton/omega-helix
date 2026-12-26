@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# SPDX-License-Identifier: MIT
 # scripts/inspector-check.sh -- Pure-OM-2 omega-inspector static scan gate for omega-helix.
 # Usage:
 #   sh scripts/inspector-check.sh             # scan staged .om files (fast pre-commit / PR check)

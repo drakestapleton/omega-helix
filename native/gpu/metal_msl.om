@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note native/gpu/metal_msl.om: Embedded Metal Shading Language (MSL) compute kernels
 note compiled at runtime via MTLDevice newLibraryWithSource:options:error:.
 note Zero C/ObjC files, zero non-deterministic FP atomics.

@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/drakestapleton/omega-helix/actions/workflows/verify.yml"><img src="https://github.com/drakestapleton/omega-helix/actions/workflows/verify.yml/badge.svg?branch=main" alt="Verify Omega Helix CI"></a>
   <a href="https://github.com/drakestapleton/omega-helix/releases/tag/v1.1.0"><img src="https://img.shields.io/badge/release-v1.1.0-0ea5e9?style=flat-square" alt="Release v1.1.0"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-10b981?style=flat-square" alt="License Apache-2.0"></a>
+  <a href="LICENSE">MIT License</a>
   <a href="https://github.com/drakestapleton/omega-helix/issues/5"><img src="https://img.shields.io/badge/reproducers-post%20receipt-8b5cf6?style=flat-square" alt="Independent Reproducers Issue #5"></a>
 </p>
 
@@ -293,4 +293,4 @@ mkdir -p hf-out
 
 ## License
 
-Apache License 2.0 — see [`LICENSE`](LICENSE).
+[MIT License](LICENSE).

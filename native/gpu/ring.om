@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note native/gpu/ring.om: Pillar 3 - Coherent Grace + Blackwell Split Execution via lock-free shared rings.
 note Pure seeded OM-2 library unit (compose under `om2` or `target a64macos\nom2`).
 note

@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note gg.om: ollm GPU gradient (aien-train#52, rung 4). The step loss and its gradient for the batch in
 note obx/oby, computed on the GB10 by gk.om GEMMs and gr.om row kernels over all R = B T rows at
 note once in f32; the gradient lands in ogr[0..P) as f64 and the loss in olos, so oadam and olsum run

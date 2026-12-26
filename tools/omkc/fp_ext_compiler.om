@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omkc/fp_ext_compiler.om -- Exact Zero-Saddle-Point Goldilocks F_{p^d} Bilinear Compiler (Pure OM-2).
 note Eliminates continuous saddle points completely by synthesizing the Winograd-optimal (2d - 1)-multiply
 note bilinear algorithm over Goldilocks F_p[u]/(u^d - 7) via exact F_p Gauss-Jordan Vandermonde inversion:

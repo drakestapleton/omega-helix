@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note native/apu_fabric_macos.om: Portable single-process apuweave fabric for Apple Silicon macOS (target a64macos).
 note Uses only host words supported by target a64macos (fopen, read, pread, pwrite, write, fsync, fclose, fseek, renames, monons).
 

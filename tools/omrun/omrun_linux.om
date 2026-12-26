@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note omrun_linux.om -- 100% Pure Seeded-OM-2 Autonomous Disposable Software Runner (AArch64 Linux).
 note Runs on DGX Spark GB10 and Raspberry Pi 5 with zero shell, zero libc, zero Python, zero Docker.
 note

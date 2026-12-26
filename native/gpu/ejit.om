@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note native/gpu/ejit.om: Pillar 6 -- Live Self-Evolving SM121 SASS JIT via Proof-Carrying Helix.
 note Pure seeded OM-2 (zero C, zero Python, zero CUDA).
 note Adapts seed/helix (helix_jit.om, monk_check.om, dual_checker.om, egraph_opt.om) + bw_hazard.om:

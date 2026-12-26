@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note holo_blackboard.om -- Pure Seeded-OM-2 10,240-bit Holographic Blackboard
 note Wires omega-mv 10,240-bit VSA (160 x u64 = 1,280 B) into omega-helix/omega-droids
 note with strict bundle cap (<= 5), margin/gap check, exact .omk DAG hash guard,

@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/openwaldo/waldo_ingest.om: Pure seeded-Omega OpenWALDO JSONL -> Omega Helix corpus ingestor.
 note Compose after native/net/json.om:
 note   TARGET=openwaldo sh scripts/build.sh

@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note native/univ/uarena.om: Dynamic zero-cap memory arenas, OLLMCK04 geometry, RoPE table builder,
 note and streaming u8/u16/u32 token reader. Works identically on Linux AArch64 and macOS Apple Silicon.
 

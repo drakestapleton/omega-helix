@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omzero/omz_swarm256.om -- Protocol Omega-Zero Epoch E4: 256 L2-Resident Eigen-Swarm + 24-Byte Wormhole Seed.
 note Pure seeded OM-2 (zero C, zero Python, zero libc). Portable across macOS ARM64 & Linux AArch64.
 note

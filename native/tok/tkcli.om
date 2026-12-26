@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note omegallm tok/tkcli.om: the commands of the standalone tokenizer program ollm-tok (FORMAT.md
 note section 6). No host words; tkio.om is the platform unit. Text and token files are read as a
 note stream through the window tkw: tcws 0 = file offset of tkw[0], 1 = bytes in tkw, 2 = 1 once

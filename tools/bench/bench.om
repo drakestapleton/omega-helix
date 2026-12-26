@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note bench.om: the Omega coding benchmark of Omega LLM. One prompt per behaviour, graded by
 note compiling the model's function body and running hidden cases, with no help from the harness:
 note one sample at temperature 0, no example filter, and the model has to end its own function.

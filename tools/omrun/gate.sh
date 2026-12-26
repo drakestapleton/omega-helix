@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 # gate.sh -- Reproducible Refinery-wired verification gate + negative controls (macOS & Linux).
 set -eu
 

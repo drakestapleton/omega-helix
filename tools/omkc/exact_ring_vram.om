@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note exact_ring_vram.om -- Pure Seeded-OM-2 Exact Zero-Float Verification & 4 KiB vRAM Paging
 note Wires:
 note   1. omega-observer UOR exact Z/2^64Z ring matmul + Merkle Delta-Matmul (C_old + dA * W^T)

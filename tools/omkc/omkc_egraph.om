@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note omkc_egraph.om -- Pure Seeded-OM-2 Level-4 E-Graph Equational Quotienting Pass
 note Ports core EGP3 equality saturation from omega-mv/seed/ng/egraph/ir_egraph.om
 note onto .omg/.omk ASTs so algebraically equivalent expressions collapse into one

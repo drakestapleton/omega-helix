@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note om/council_vfio_gen1.om -- D2: COUNCIL_VFIO_GEN1 (100% Pure Seeded OM-2).
 note 2 MiB SMMUv3/GMMU slab; single 48-CTA QMD (16 SMs each for sci_physics, sci_math, sci_verify)
 note updating 512 KiB L2 Lattice CAS (ATOMG.E.MIN.U64); mines Gen-1 slots 768..799;

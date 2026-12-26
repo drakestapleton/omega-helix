@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note Native VECTOR_1D launch ABI continued from canonical CUDApp349913f1.
 note QMD, driver constant template and packet sequence: omega_blackwell_qmd.c/engine.c.
 global gbmem long 8

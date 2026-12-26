@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 """tests/test_interchange.py: stdlib-only referee for `ollm-interchange` (native/univ/interchange.om).
 
 Covers the Phase 3 universal weight interchange contract:

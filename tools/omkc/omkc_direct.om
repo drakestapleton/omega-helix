@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omkc/omkc_direct.om -- Unified v0.4.1 Rung-4 Motif-Native Stencil Compiler & OMKP Wire Firewall.
 note 100% Pure Seeded OM-2 (zero C, zero .om text unpack, ZERO simulator bloat).
 note

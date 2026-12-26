@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note omegallm lio.om (aien-train#52): the Linux platform unit, the only unit that uses host words.
 note It is concatenated last for targets aarch64 and x86linux; eio.om replaces it for x86efi. Both
 note define the same functions: oargc, oargr, oflush, ocwopen, ocwput, ocwend, ofsz, ogradw, ocsinit,

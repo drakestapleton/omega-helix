@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note native/gpu/metal_macos.om: Pure-Omega Apple Silicon Metal backend (@ng a64 macho).
 note Uses libfn/libptr/libcall against Metal.framework, Foundation.framework, and libobjc.A.dylib.
 note Implements ogcmd (mdev, mgemm, mops, gforward, gcmp, gacmp, gtrain, geval, gsample) plus

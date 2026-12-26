@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omkc/homotopy_discover.om -- Zero-Pretrained Continuous Homotopy Bilinear Algorithm Discovery (Pure OM-2).
 note Discovers Karatsuba's 3-multiply F_{p^2} multiplication (down from 4 naive multiplies, -25% gl_mul)
 note purely from random-init continuous gradient flow + beta-annealed integrality penalty:

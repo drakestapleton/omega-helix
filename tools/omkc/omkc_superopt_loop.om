@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omkc/omkc_superopt_loop.om -- Option C (PR #62): Closed-Loop 512-Bit F_{p^8} (OMH08) Rung-4 Superoptimizer.
 note Screens ARMv8-A machine-code rewrites via 3-gate vmask = 7 pipeline:
 note   bit 0: 512-bit OMH08 (F_{p^8} = F_p[u]/(u^8 - 7)) algebraic equivalence (<= 2^-494 Schwartz-Zippel)

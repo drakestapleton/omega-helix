@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omkc/binary_lift_omz.om -- Pillar 2: Universal Algebraic Binary Lifting into .omz (Pure Seeded OM-2).
 note Lifts pure straight-line AArch64 machine words (uint32) and WebAssembly bytecode (uint8)
 note into a canonical .omg DAG -> EGP3 equational normalization -> 16-byte OMH01 Goldilocks F_{p^2}

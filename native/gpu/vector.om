@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note Seed vecadd.s2 instruction forms, handwritten Omega emission of the same512bytes.
 note Each quad is one128-bit instruction. References: Omega57f5f425 seed/sm121.
 global gbcode uchar 4096

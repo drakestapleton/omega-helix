@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note native/apu_weave.om: Full-APU Simultaneous Co-Execution Fabric core for Spiral-2048 OLLMSP02.
 note Portable pure seeded OM-2 core (compiles on gb10, aarch64, x86linux, and a64macos).
 note Platform fabric backend supplies `apu_fabric_run` (20-core Grace fork/pipe/cpuset + 48-SM Blackwell

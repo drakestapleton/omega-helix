@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note gr.om: row and elementwise SM121 kernels for the ollm GPU step (slots 9..24), emitted after
 note gkall with the model dimensions baked in as immediates. Words verified with nvdisasm -b SM121.
 note Launch shape: 64 threads per block, R4 = ctaid.x 64 + tid.x, R3 = ctaid.y, R7 = ctaid.z;

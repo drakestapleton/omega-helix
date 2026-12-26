@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note native/gpu/bf_kernels.om: SM121 SASS kernels (slots 88..94) for pure-Omega OLLMBF01 execution.
 note Uses exact gr.om/gk.om encoders, verified via nvdisasm -b SM121 and max_gpr + 3 <= gkgpr.
 

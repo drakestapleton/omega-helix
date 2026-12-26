@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note gt.om: Native SM121 (GB10) 1.58-bit Ternary & 2/4-bit LUT-GEMM SASS emitters,
 note raw SM121 instruction encoders (LOP3.LUT, PRMT, SHFL, VOTE, POPC, OMMA.SF.16864,
 note F2FP.E4M3/E2M1, MEMBAR.SC.SYS), warp-compaction prefix sum (Pillar 5),

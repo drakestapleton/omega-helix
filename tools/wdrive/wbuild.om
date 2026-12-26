@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note wbuild.om (DRA-187, lane wsp): build driver for the Omega tools in tools/omegallm, and the
 note shared driver library of tools/omegallm/wdrive (wrun, wcheck, wpolicy are composed with this
 note unit's main renamed to wbmain). Bootstrap, from the aien-train checkout:
@@ -37,7 +37,7 @@ field state uint 8 at 0 little
 field count ulong at 32 little
 field buf uchar 64 at 40 little
 end
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note sha256-om2.om: FIPS 180-4 SHA-256 in OM-2 (spec/omegese-om2.md, #747/#748, ledger L838).
 note The four entries are the API of src/sha256.h, exported through omega-bridge ABI v2 as
 note omega2_sha256_init/update/final/hash; the bridge's generated omega_api.h maps the C names.

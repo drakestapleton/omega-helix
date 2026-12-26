@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note omegallm math.om (aien-train#52): first-party f64 exp and log, splitmix64, FNV-1a 64,
 note little-endian byte packing and the stdout writer. First unit; see docs/omegallm/README.md.
 note Constants (Wolfram, 2026-11-01):

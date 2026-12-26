@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note Experimental inference checkpoint editor. Concatenate after the normal CPU units with
 note lio main renamed. Args OLD CURRENT NEW ALPHA_MILLI GAIN_MILLI. NEW must not exist.
 note Weights become old + alpha * (current - old); final RMS gain is then scaled by gain.

@@ -1,6 +1,6 @@
 target a64macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omkc/nvfp4_omma_fp8.om -- Exact Goldilocks F_{p^8} on SM121 OMMA.SF.SP.168128 NVFP4 Tensor Cores (Pure OM-2).
 note Hardware-exact simulator & verifier for the 3 laws of exact Goldilocks F_{p^8} on 2:4-sparse NVFP4:
 note   1. Balanced Signed Radix-8 (22 limbs in [-4..+4]) -> exact 4-bit E2M1 codes under SF = 2.0

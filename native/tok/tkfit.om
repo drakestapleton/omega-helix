@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: AGPL-3.0-only
+note SPDX-License-Identifier: MIT
 note omegallm tok/tkfit.om: the merge learner of the own BPE (FORMAT.md section 5) and the chunk
 note type table that tokenc also uses as its encode cache. No host words; about 441 MiB of
 note globals, so it lives only in the standalone program ollm-tok, never in ollm.

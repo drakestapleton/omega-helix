@@ -1,6 +1,6 @@
 target macos
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tools/omkc/telepathy_mac.om -- 100% Pure Seeded-OM-2 Native Apple Silicon Mach-O Telepathy Fabric Node.
 note Zero C, zero sudo: binds SOCK_DGRAM UDP directly to MacBook Gigabit Ethernet en6 (IP_BOUND_IF=21, 192.168.1.227:8850)
 note carrying the exact 96-byte zero-header raddr + 128-bit Goldilocks Poseidon2-E2M1 capability MAC Telepathy payload.

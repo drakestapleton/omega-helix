@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note omsynth.om -- 100% Pure Seeded-OM-2 Disposable Software Synthesizer & OMK01 Unpacker.
 note Compiles identically for Apple Silicon macOS (prepend "target a64macos") and AArch64 Linux.
 note Zero C, zero Python, zero Node, zero external deps.
