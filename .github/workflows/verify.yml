@@ -18,21 +18,21 @@ jobs:
         include:
           - label: linux-x86_64
             os: ubuntu-latest
-            omc_url: https://interplane.io/omega/downloads/omega-compiler-bb1f6ccb-linux-x86_64.tar.gz
-            omc_sha_url: https://interplane.io/omega/downloads/omega-bb1f6ccb-linux-x86_64.sha256
-            omc_file: omega-compiler-bb1f6ccb-linux-x86_64.tar.gz
+            omc_url: https://github.com/drakestapleton/omega-compiler/releases/download/v2.1.2/omega-compiler-2.1.2-linux-x86_64.tar.gz
+            omc_sha_url: https://github.com/drakestapleton/omega-compiler/releases/download/v2.1.2/SHA256SUMS.txt
+            omc_file: omega-compiler-2.1.2-linux-x86_64.tar.gz
             artifact: verify-ci-linux-x86_64.log
           - label: linux-aarch64
             os: ubuntu-24.04-arm
-            omc_url: https://interplane.io/omega/downloads/omega-compiler-3086ed3ca106-linux-aarch64.tar.gz
-            omc_sha_url: https://interplane.io/omega/downloads/omega-3086ed3ca106.sha256
-            omc_file: omega-compiler-3086ed3ca106-linux-aarch64.tar.gz
+            omc_url: https://github.com/drakestapleton/omega-compiler/releases/download/v2.1.2/omega-compiler-2.1.2-linux-aarch64.tar.gz
+            omc_sha_url: https://github.com/drakestapleton/omega-compiler/releases/download/v2.1.2/SHA256SUMS.txt
+            omc_file: omega-compiler-2.1.2-linux-aarch64.tar.gz
             artifact: verify-ci-linux-aarch64.log
           - label: macos-arm64
             os: macos-latest
-            omc_url: https://interplane.io/omega/downloads/omega-compiler-1ad353af8-macos-arm64.tar.gz
-            omc_sha_url: https://interplane.io/omega/downloads/omega-1ad353af8-macos-arm64.sha256
-            omc_file: omega-compiler-1ad353af8-macos-arm64.tar.gz
+            omc_url: https://github.com/drakestapleton/omega-compiler/releases/download/v2.1.2/omega-compiler-2.1.2-macos-arm64.tar.gz
+            omc_sha_url: https://github.com/drakestapleton/omega-compiler/releases/download/v2.1.2/SHA256SUMS.txt
+            omc_file: omega-compiler-2.1.2-macos-arm64.tar.gz
             artifact: verify-ci-macos-arm64.log
 
     runs-on: ${{ matrix.os }}
@@ -59,7 +59,7 @@ jobs:
           else
             grep -F "${{ matrix.omc_file }}" omc.sha256 | shasum -a 256 -c -
           fi
-          tar -xzf "${{ matrix.omc_file }}"
+          tar -xzf "${{ matrix.omc_file }}" --strip-components 1
           chmod +x omc
           if [ "$(uname -s)" = Darwin ] && command -v codesign >/dev/null 2>&1; then
             xattr -cr omc 2>/dev/null || true
@@ -77,7 +77,7 @@ jobs:
           if git -C "$RUNNER_TEMP/omega-mv" fetch --depth 1 https://github.com/drakestapleton/omega-mv.git "$OMEGA_MV_PIN"; then
             git -C "$RUNNER_TEMP/omega-mv" checkout --detach FETCH_HEAD
           else
-            git -C "$RUNNER_TEMP/omega-mv" fetch https://interplane.io/drakestapleton/omega-mv.git main
+            git -C "$RUNNER_TEMP/omega-mv" fetch https://github.com/drakestapleton/omega-mv.git main
             git -C "$RUNNER_TEMP/omega-mv" checkout --detach "$OMEGA_MV_PIN"
           fi
           cd "$RUNNER_TEMP/omega-mv/seed/ng/src"

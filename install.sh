@@ -238,7 +238,7 @@ case "$OS/$ARCH" in
     SKIP_SSH_TUNNEL=1
     BROWSER_CMD="print-url"
     if [ "$DRY_RUN" = 0 ]; then
-      die "no native Windows .exe exists. Run Omega Helix inside WSL 2 (wsl --install) using the static x86linux path, or use https://interplane.io/omega/compile/"
+      die "no native Windows .exe exists. Run Omega Helix inside WSL 2 (wsl --install) using the static x86linux path, or use https://github.com/drakestapleton/omega-compiler/releases/latest"
     fi
     ;;
   *)
@@ -304,24 +304,9 @@ find_omc() {
 OMC_BIN=
 if [ "$SKIP_BUILD" = 0 ]; then
   OMC_BIN=$(find_omc || true)
-  if [ -z "$OMC_BIN" ] && [ "$NO_DOWNLOAD" = 0 ] && [ "$OS" = Darwin ] && command -v brew >/dev/null 2>&1; then
-    step "omc not found: installing via Homebrew"
-    if brew tap drakestapleton/omega https://interplane.io/drakestapleton/homebrew-omega.git \
-       && brew install drakestapleton/omega/omc; then
-      OMC_BIN=$(find_omc || true)
-    else
-      warn "Homebrew install of omc failed"
-    fi
-  fi
   if [ -z "$OMC_BIN" ]; then
     printf '%serror:%s no seeded omc compiler found.\n' "$RED" "$OFF" >&2
-    if [ "$OS" = Darwin ]; then
-      say "  Install it:  brew tap drakestapleton/omega https://interplane.io/drakestapleton/homebrew-omega.git && brew install drakestapleton/omega/omc" >&2
-    elif [ "$IS_WSL" = 1 ]; then
-      say "  WSL 2 (static x86linux): install omc from https://interplane.io/omega/ (verify SHA-256) or set OMC=/path/to/omc" >&2
-    else
-      say "  Install it from https://interplane.io/omega/ (static omc archive + sha256), or set OMC=/path/to/omc" >&2
-    fi
+    say "  Download omc for your machine from https://github.com/drakestapleton/omega-compiler/releases/latest (check SHA256SUMS.txt), then put it on PATH or set OMC=/path/to/omc" >&2
     say "  Then re-run: sh install.sh --prefix $PREFIX    (or --skip-build to install the Studio CLI only)" >&2
     exit 1
   fi

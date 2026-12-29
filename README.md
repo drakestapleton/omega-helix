@@ -17,7 +17,7 @@ Omega Helix (`ollm` / `ollm-gb10`, with the local **`Omega Studio`** desktop app
 
 > **Non-Negotiable Epistemic Floor:** Every formal proof in `docs/proofs/` clears `0 sorry`, `0 native_decide`, `-DwarningAsError=true`, standard core axioms (`[propext, Classical.choice, Quot.sound]`), and mandatory broken-model negative controls; every runtime/strand gate enforces `rc=61` tamper/mutant kills, multi-node bit-exact parity, `XID_DELTA=0` on live GB10 silicon, and explicit `OPEN` / `NOT_RUN` / `NOT_QUALIFIED` boundaries (see table below).
 >
-> **Repo Scope & Language Disclosure:** `omega-helix` is the standalone pure-Omega LLM training, DNA specialist, and serving engine; [`omega-mv`](https://interplane.io/drakestapleton/omega-mv) (`seed/helix/`) holds the bootstrapped `omc` compiler and proof-carrying toolchain. All engine binaries, GPU kernels, tokenizers, and HTTP servers in `native/` are 100% pure Omega (`.om`) with zero Python or C; Python files under `tests/` and `tools/` are strictly the independent `f64` referee oracle (`oracle.py`) and optional local Omega Studio UI/CLI helpers (marked `linguist-vendored` in `.gitattributes`).
+> **Repo Scope & Language Disclosure:** `omega-helix` is the standalone pure-Omega LLM training, DNA specialist, and serving engine; [`omega-mv`](https://github.com/drakestapleton/omega-mv) (`seed/helix/`) holds the bootstrapped `omc` compiler and proof-carrying toolchain. All engine binaries, GPU kernels, tokenizers, and HTTP servers in `native/` are 100% pure Omega (`.om`) with zero Python or C; Python files under `tests/` and `tools/` are strictly the independent `f64` referee oracle (`oracle.py`) and optional local Omega Studio UI/CLI helpers (marked `linguist-vendored` in `.gitattributes`).
 >
 > **Driver & Firmware Disclosure:** "Zero CUDA" means zero NVIDIA userspace libraries or CUDA toolkit (`ldd: not a dynamic executable`). Legacy `gtrainf`/`gtrainb` paths open `/dev/nvidiactl`, `/dev/nvidia0`, and `/dev/nvidia-uvm` directly via raw Linux `ioctl` calls through the open Linux kernel modules (`nvidia` / `nvidia-uvm`) and NVIDIA's signed GSP firmware; `v1.1.0` 1-PFLOP SM121 `OMMA.SF.SP.168128` sparse NVFP4 runs over pure-Omega userspace `vfio-pci` with `0` `nvidia.ko` modules loaded.
 
@@ -25,7 +25,7 @@ Omega Helix (`ollm` / `ollm-gb10`, with the local **`Omega Studio`** desktop app
 
 ## Verify on Your Own Laptop in 30 Seconds (Zero GPU Required)
 
-Runs cleanly on any Apple Silicon Mac or Linux (`x86_64` / `aarch64`) machine with Python 3 + [`omc`](https://interplane.io/omega/) — compiles the static engine, verifies linkage (`otool -L` / `ldd`), checks bit-exact gradient/step parity against the independent Python `f64` oracle, and trips two live negative controls (`rc=61` on tampered `.sp`, non-zero on injected oracle mutant):
+Runs cleanly on any Apple Silicon Mac or Linux (`x86_64` / `aarch64`) machine with Python 3 + [`omc`](https://omegese.com/) — compiles the static engine, verifies linkage (`otool -L` / `ldd`), checks bit-exact gradient/step parity against the independent Python `f64` oracle, and trips two live negative controls (`rc=61` on tampered `.sp`, non-zero on injected oracle mutant):
 
 ```sh
 git clone https://github.com/drakestapleton/omega-helix.git && cd omega-helix
@@ -150,7 +150,7 @@ The exact same pure-Omega model & optimizer sources compile to:
 ## Quick Start
 
 ### Prerequisites & One-Command Install (`macOS` Apple Silicon, `DGX Spark`, `Linux`)
-You only need Python 3 (built in on macOS/Linux) and the seeded Omega compiler **`omc`** (single static binary — on macOS: `brew tap drakestapleton/omega https://interplane.io/drakestapleton/homebrew-omega.git && brew install drakestapleton/omega/omc`, or see [interplane.io/omega](https://interplane.io/omega/)). Zero GCC, Clang, Rust, or CUDA required.
+You only need Python 3 (built in on macOS/Linux) and the seeded Omega compiler **`omc`** (single static binary — download it from [omega-compiler releases](https://github.com/drakestapleton/omega-compiler/releases/latest) and check its SHA-256). Zero GCC, Clang, Rust, or CUDA required.
 
 ```sh
 git clone https://github.com/drakestapleton/omega-helix.git

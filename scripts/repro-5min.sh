@@ -440,19 +440,19 @@ find_omc() {
 bootstrap_omc() {
   case "$OS/$ARCH" in
     Darwin/arm64)
-      omc_url="https://interplane.io/omega/downloads/omega-compiler-1ad353af8-macos-arm64.tar.gz"
-      omc_file="omega-compiler-1ad353af8-macos-arm64.tar.gz"
-      omc_want="08735d13ca78c38c97fbbd0298acbcb73c017eb683e2cc6a252e4231203e256b"
+      omc_url="https://github.com/drakestapleton/omega-compiler/releases/download/v2.1.2/omega-compiler-2.1.2-macos-arm64.tar.gz"
+      omc_file="omega-compiler-2.1.2-macos-arm64.tar.gz"
+      omc_want="1d85a4c22d676d87ff737464a8e31fc2ec238861341cbbb43f1b7d87ef0e0f07"
       ;;
     Linux/aarch64)
-      omc_url="https://interplane.io/omega/downloads/omega-compiler-3086ed3ca106-linux-aarch64.tar.gz"
-      omc_file="omega-compiler-3086ed3ca106-linux-aarch64.tar.gz"
-      omc_want="47990e5333737e157faae09d47f9faf3fc87bed58bef7fe8a8fec729a78f3c0a"
+      omc_url="https://github.com/drakestapleton/omega-compiler/releases/download/v2.1.2/omega-compiler-2.1.2-linux-aarch64.tar.gz"
+      omc_file="omega-compiler-2.1.2-linux-aarch64.tar.gz"
+      omc_want="65ac27e0af8f8fad193c004cf5438a373f216c309e8767254762cd42d624ab15"
       ;;
     Linux/x86_64|Linux/amd64)
-      omc_url="https://interplane.io/omega/downloads/omega-compiler-bb1f6ccb-linux-x86_64.tar.gz"
-      omc_file="omega-compiler-bb1f6ccb-linux-x86_64.tar.gz"
-      omc_want="70e247e107e75f84cb354d7b2d496fab29a47c501340a8509fc9a27024ce9f91"
+      omc_url="https://github.com/drakestapleton/omega-compiler/releases/download/v2.1.2/omega-compiler-2.1.2-linux-x86_64.tar.gz"
+      omc_file="omega-compiler-2.1.2-linux-x86_64.tar.gz"
+      omc_want="8de52f9125248a0efe1889cd107484db514675cb56457a82999affd7493f6490"
       ;;
     *)
       return 1
@@ -486,7 +486,7 @@ PY
   fi
 
   rm -rf "$omc_dir/omc" "$omc_dir/.tarball.sha256"
-  run_logged "omc:extract" tar -xzf "$dl_tmp" -C "$omc_dir"
+  run_logged "omc:extract" tar -xzf "$dl_tmp" -C "$omc_dir" --strip-components 1
   if [ "$LAST_RC" -ne 0 ] || [ ! -f "$omc_dir/omc" ]; then
     fail_exit "failed to extract omc from $omc_file (rc=$LAST_RC)" 1
   fi

@@ -46,7 +46,7 @@ find_omc() {
     fi
   done
   echo "error: seeded 'omc' compiler not found." >&2
-  echo "  Install omc from https://interplane.io/omega/ or set OMC=/path/to/omc" >&2
+  echo "  Install omc from https://github.com/drakestapleton/omega-compiler/releases/latest or set OMC=/path/to/omc" >&2
   exit 1
 }
 

@@ -5,7 +5,7 @@ note tools/omkc/omega_edge.om -- Hardened v0.4.1 Raspberry Pi 5 OMKP + Poseidon2
 note 100% Pure Seeded OM-2 (`target a64linux`, zero C, zero libc, zero heap churn, bounded 2s socket deadlines).
 note Pinned to canonical Rung-4 `RUNG4_BASIS_HASH = 0x949e18774e11f38e` (Slots 768..783).
 note
-note Endpoints (for 192.168.1.192 / interplane.io ingress):
+note Endpoints (for 192.168.1.192 ingress):
 note   - GET  /healthz (or /) : HTTP 200 JSON receipt with node id, version, basis_hash, accepted & dropped counters
 note   - POST /omkp           : O(1) 24-byte OMKP wire firewall + optional 32-byte Goldilocks Poseidon2-E2M1 seal:
 note       * Gate 61 (HTTP 400): truncated (<24B), oversized (>8192B), or bad "OMKP" magic
@@ -152,8 +152,8 @@ text j_drop2    ",\"dropped\":"
 text j_404b     "{\"status\":\"not_found\",\"code\":404}\n"
 text j_end      "}\n"
 
-text t_req_hlth "GET /healthz HTTP/1.1\nHost: interplane.io\n\n"
-text t_req_404  "GET /unknown HTTP/1.1\nHost: interplane.io\n\n"
+text t_req_hlth "GET /healthz HTTP/1.1\nHost: www.aienos.com\n\n"
+text t_req_404  "GET /unknown HTTP/1.1\nHost: www.aienos.com\n\n"
 text t_post_p1  "POST /omkp HTTP/1.1\nHost: 192.168.1.192\nContent-Length: "
 
 fn oput c uchar to void

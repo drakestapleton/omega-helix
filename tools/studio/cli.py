@@ -74,7 +74,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     topo = info.get("topology") or studio_topology.detect_topology()
     print(f"  {cyan('Platform')}   : {topo.get('platform_label', info['os'] + ' ' + info['arch'])} · Python {info['python']}")
     print(f"  {cyan('Topology')}   : {topo.get('topology')} · mode={topo.get('mode')} · browser={topo.get('browser_kind')} · ssh_tunnel={'skip' if topo.get('should_skip_ssh_tunnel') else 'active'}")
-    print(f"  {violet('Compiler')}   : {emerald(info['omc']) if info['omc'] else amber('omc not found (install via brew or interplane.io/omega)')}")
+    print(f"  {violet('Compiler')}   : {emerald(info['omc']) if info['omc'] else amber('omc not found (download from github.com/drakestapleton/omega-compiler/releases)')}")
     gpu_devs = [
         dev for flag, dev in ((info.get("has_aien_gpu_dev"), "/dev/aien-gpu"), (info.get("has_nvidia_dev"), "/dev/nvidiactl"))
         if flag

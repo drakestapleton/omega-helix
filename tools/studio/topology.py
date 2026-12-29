@@ -128,7 +128,7 @@ def detect_topology(
         remote_tunnel_supported = True
         guidance = (
             "Native Windows .exe is not shipped. Install & run Omega Helix inside WSL 2 "
-            "(static x86linux binary) or use https://interplane.io/omega/compile/."
+            "(static x86linux binary) or use https://github.com/drakestapleton/omega-compiler/releases/latest."
         )
     elif is_darwin:
         topology = "macos_arm64" if is_arm64 else "macos_x86_64"

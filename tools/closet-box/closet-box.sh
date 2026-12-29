@@ -38,7 +38,7 @@ ssh -o ConnectTimeout=8 hub "
 
 echo ""
 echo "[3/3] Verifying Public Edge Domains (HTTP 200, Zero Cloudflare/AWS) & Disposable Software (omrun)..."
-for u in https://www.aienos.com/ https://interplane.io/ https://hopbot.org/; do
+for u in https://www.aienos.com/ https://github.com/drakestapleton https://hopbot.org/; do
   code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 6 "$u" || echo "ERR")
   printf '  [EDGE] %s -> HTTP %s\n' "$u" "$code"
 done
