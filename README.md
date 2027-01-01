@@ -1,6 +1,6 @@
-<p align="center"><picture><source media="(prefers-color-scheme: light)" srcset="media/hub/head-helix-light.webp"><source media="(prefers-color-scheme: dark)" srcset="media/hub/head-helix.webp"><img src="media/hub/head-helix.webp" width="100%" alt="Omega Helix: training and serving on Blackwell GB10, with a turning helix."></picture></p>
-
-<p align="center"><a href="https://github.com/drakestapleton">All my projects</a></p>
+<p align="center">
+  <img src="assets/twitter-v110.jpg" alt="Omega Helix v1.1.0 — Pure-Omega Zero-CUDA 941.17 TFLOPS Sparse NVFP4 (94.12% of 1 PFLOP), 459.09 TFLOPS Dense NVFP4, 0 nvidia.ko" width="100%">
+</p>
 
 <p align="center">
   <a href="https://github.com/drakestapleton/omega-helix/actions/workflows/verify.yml"><img src="https://github.com/drakestapleton/omega-helix/actions/workflows/verify.yml/badge.svg?branch=main" alt="Verify Omega Helix CI"></a>
@@ -294,3 +294,7 @@ mkdir -p hf-out
 ## License
 
 [MIT License](LICENSE).
+
+<p align="center"><picture><source media="(prefers-color-scheme: light)" srcset="media/hub/head-helix-light.webp"><source media="(prefers-color-scheme: dark)" srcset="media/hub/head-helix.webp"><img src="media/hub/head-helix.webp" width="100%" alt="Omega Helix: training and serving on Blackwell GB10, with a turning helix."></picture></p>
+
+<p align="center"><a href="https://github.com/drakestapleton">All my projects</a></p>
