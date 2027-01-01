@@ -173,7 +173,7 @@ def main():
         # ---- data, tokenizer, checkpoints
         text = os.path.join(work, "text.txt")
         with open(text, "wb") as f:
-            for rel in ("docs/LOOP.md", "README.md"):
+            for rel in ("docs/LOOP.md",):
                 with open(os.path.join(REPO, rel), "rb") as src:
                     f.write(src.read())
         M = os.path.join(work, "m.bin")
